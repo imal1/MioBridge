@@ -22,7 +22,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       - run: bun install --frozen-lockfile
 
@@ -39,7 +39,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       - run: bun install --frozen-lockfile
 
@@ -62,7 +62,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       - run: bun install --frozen-lockfile
 
@@ -83,7 +83,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       - run: bun install --frozen-lockfile
 
@@ -139,7 +139,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       # Vitest coverage providers need a real Node runtime (Bun lacks node:inspector),
       # so the report is produced under Node even though the toolchain is otherwise Bun.
@@ -178,7 +178,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       - run: bun install --frozen-lockfile
 
@@ -207,7 +207,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.13
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v4
         with:

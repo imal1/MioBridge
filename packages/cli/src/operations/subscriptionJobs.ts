@@ -86,7 +86,8 @@ const DEFAULT_POLICY: SubscriptionPolicy = {
 
 export class SubscriptionJobService {
   #changeTimer: ReturnType<typeof setTimeout> | undefined;
-  close(): void { clearInterval(this.#timer); if (this.#changeTimer) clearTimeout(this.#changeTimer); }
+  #closed = false;
+  close(): void { this.#closed = true; clearInterval(this.#timer); if (this.#changeTimer) clearTimeout(this.#changeTimer); }
   sourcesChanged(): void {
     if (this.#changeTimer) clearTimeout(this.#changeTimer);
     if (this.composition.core.getEffectiveConfig().subscription?.auto_regenerate === false) return;
@@ -352,7 +353,7 @@ export class SubscriptionJobService {
     if (!policy.enabled || nextScheduledRun(policy.cron, new Date(minute.getTime() - 1), this.composition.core.getEffectiveConfig().app?.timezone)?.getTime() !== minute.getTime()) return;
     const slot = this.now().toISOString().slice(0, 16);
     const previous = await this.composition.core.state.get('subscription-schedule/last-slot.txt');
-    if (previous === slot) return;
+    if (this.#closed || previous === slot) return;
     await this.enqueue({ idempotencyKey: `schedule:${slot}` }, true);
     await this.composition.core.state.set('subscription-schedule/last-slot.txt', slot);
   }
@@ -373,6 +374,7 @@ export class SubscriptionJobService {
       if (!raw) continue;
       try {
         const record = JSON.parse(raw) as { sourceJobId: string; rootJobId: string; attempt: number; dueAt: number };
+        if (this.#closed) return;
         if (record.dueAt > this.now().getTime()) continue;
         await this.enqueue({
           idempotencyKey: `policy-retry:${record.rootJobId}:${record.attempt}`,

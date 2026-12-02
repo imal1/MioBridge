@@ -7,6 +7,8 @@ metadata:
 
 # CI/CD Pipeline
 
+CI, systemd E2E and release workflows use the Bun version pinned in the root `packageManager`. Version 1.2.13 failed password verification in the Dashboard E2E runtime. Linux packaging uses Bun 1.4.5 from release 1.4.1.
+
 ## 2026-11-13 — CLI release build externalizes `cpu-features`
 
 `package-cli-release.sh` compiles the CLI with `--external cpu-features`, so
