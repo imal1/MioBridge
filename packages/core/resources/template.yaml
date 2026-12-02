@@ -127,11 +127,75 @@ rules:
   - DOMAIN-SUFFIX,anthropicusercontent.com,🤖 AI 服务
   - DOMAIN-SUFFIX,claude.ai,🤖 AI 服务
   - DOMAIN-SUFFIX,claude.com,🤖 AI 服务
-  - DOMAIN,aistudio.google.com,🤖 AI 服务
-  - DOMAIN,gemini.google.com,🤖 AI 服务
-  - DOMAIN,alkalimakersuite-pa.clients6.google.com,🤖 AI 服务
-  - DOMAIN,generativelanguage.googleapis.com,🤖 AI 服务
+  # OpenAI / ChatGPT 网页、API、静态资源和用户内容。
+  - DOMAIN-SUFFIX,openai.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,chatgpt.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,oaistatic.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,oaiusercontent.com,🤖 AI 服务
+  # Gemini 网页、移动端及 Workspace 侧栏。
+  - DOMAIN-SUFFIX,gemini.google,🤖 AI 服务
+  - DOMAIN-SUFFIX,gemini.google.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,gemini.gstatic.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,bard.google.com,🤖 AI 服务
+  - DOMAIN,geminiweb-pa.clients.google.com,🤖 AI 服务
+  - DOMAIN,geminiweb-pa.clients6.google.com,🤖 AI 服务
+  - DOMAIN,geller-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,proactivebackend-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,robinfrontend-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,appsgenaiserver-pa.clients.google.com,🤖 AI 服务
+  - DOMAIN,appsgenaiserver-pa.clients6.google.com,🤖 AI 服务
+  - DOMAIN,appsgenaiserver-pa.googleapis.com,🤖 AI 服务
+  # AI Studio、旧版 MakerSuite 及 Gemini API。
+  - DOMAIN-SUFFIX,ai.studio,🤖 AI 服务
+  - DOMAIN-SUFFIX,aistudio.google.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,makersuite.google.com,🤖 AI 服务
   - DOMAIN,ai.google.dev,🤖 AI 服务
+  - DOMAIN,alkalicore-pa.clients6.google.com,🤖 AI 服务
+  - DOMAIN,alkalimakersuite-pa.clients6.google.com,🤖 AI 服务
+  - DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com,🤖 AI 服务
+  - DOMAIN,generativelanguage.googleapis.com,🤖 AI 服务
+  # Gemini CLI / Code Assist 和 Android Studio 的专用接口。
+  - DOMAIN,cloudaicompanion.googleapis.com,🤖 AI 服务
+  - DOMAIN,cloudcode-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,daily-cloudcode-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,aicode.googleapis.com,🤖 AI 服务
+  - DOMAIN,aida.googleapis.com,🤖 AI 服务
+  # Vertex AI 全球和区域端点，共用于 Gemini 和其他 Vertex AI 模型。
+  - DOMAIN,aiplatform.googleapis.com,🤖 AI 服务
+  - DOMAIN-REGEX,^[a-z0-9-]+-aiplatform\.googleapis\.com$,🤖 AI 服务
+  # NotebookLM 网页和后端。
+  - DOMAIN-SUFFIX,notebooklm.google,🤖 AI 服务
+  - DOMAIN-SUFFIX,notebooklm.google.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,notebook.google,🤖 AI 服务
+  - DOMAIN-SUFFIX,notebook.google.com,🤖 AI 服务
+  - DOMAIN,notebooklm.googleapis.com,🤖 AI 服务
+  - DOMAIN,notebooklm-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,labstailwind.pa.googleapis.com,🤖 AI 服务
+  # Antigravity 入口、专用 API、功能配置和 CLI 更新清单。
+  - DOMAIN-SUFFIX,antigravity.google,🤖 AI 服务
+  - DOMAIN-SUFFIX,antigravity.google.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,antigravity-unleash.goog,🤖 AI 服务
+  - DOMAIN,antigravity-pa.googleapis.com,🤖 AI 服务
+  - DOMAIN,antigravity.googleapis.com,🤖 AI 服务
+  - DOMAIN,antigravity-cli-auto-updater-974169037036.us-central1.run.app,🤖 AI 服务
+  # GitHub Copilot 和 Cursor。
+  - DOMAIN-SUFFIX,githubcopilot.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,cursor.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,cursor.sh,🤖 AI 服务
+  - DOMAIN-SUFFIX,cursorapi.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,cursor-cdn.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,cursorvm.com,🤖 AI 服务
+  - DOMAIN,copilot-proxy.githubusercontent.com,🤖 AI 服务
+  # Perplexity、Grok、Mistral、OpenRouter 和 Poe。
+  - DOMAIN-SUFFIX,perplexity.ai,🤖 AI 服务
+  - DOMAIN-SUFFIX,perplexity.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,pplx.ai,🤖 AI 服务
+  - DOMAIN-SUFFIX,grok.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,grok.x.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,x.ai,🤖 AI 服务
+  - DOMAIN-SUFFIX,mistral.ai,🤖 AI 服务
+  - DOMAIN-SUFFIX,openrouter.ai,🤖 AI 服务
+  - DOMAIN-SUFFIX,poe.com,🤖 AI 服务
   - GEOSITE,category-ai-!cn,🤖 AI 服务
 
   # 4. 国内域名优先直连，必须放在 google/github/microsoft/category-dev 等泛分类前。

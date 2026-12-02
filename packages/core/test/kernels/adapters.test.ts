@@ -227,6 +227,15 @@ describe('kernel adapters', () => {
     expect(output.rules).toEqual(expect.arrayContaining([
       'DOMAIN-SUFFIX,anthropic.com,🤖 AI 服务',
       'DOMAIN-SUFFIX,claude.ai,🤖 AI 服务',
+      'DOMAIN-SUFFIX,chatgpt.com,🤖 AI 服务',
+      'DOMAIN-SUFFIX,gemini.google.com,🤖 AI 服务',
+      'DOMAIN,appsgenaiserver-pa.googleapis.com,🤖 AI 服务',
+      'DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com,🤖 AI 服务',
+      'DOMAIN,cloudcode-pa.googleapis.com,🤖 AI 服务',
+      'DOMAIN,aiplatform.googleapis.com,🤖 AI 服务',
+      'DOMAIN,notebooklm-pa.googleapis.com,🤖 AI 服务',
+      'DOMAIN,antigravity-pa.googleapis.com,🤖 AI 服务',
+      'DOMAIN-SUFFIX,antigravity-unleash.goog,🤖 AI 服务',
       'GEOSITE,private,DIRECT',
       'GEOSITE,cn,DIRECT',
     ]));
