@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CoreLogger } from '../index.js';
 import type { StateStore } from '../state/stateStore.js';
@@ -6,7 +7,8 @@ import type { Config } from '../types/config.js';
 import { applyNodeProxy } from '../nodes/nodeProxy.js';
 import type { NodeProxyConfig } from '../nodes/types.js';
 import type { ExternalRead, ExternalSource, ExternalSourceService } from './externalSources.js';
-import { buildClashSubscriptionResult, mergeSubscriptionSources, type CollectedProxySource } from './sources.js';
+import { MihomoAdapter, type ClashProxy } from '../kernels/mihomoAdapter.js';
+import { buildClashSubscriptionResult, mergeSubscriptionSources, sourceIdentity, type CollectedProxySource } from './sources.js';
 
 export interface SourceCollection {
   readonly sources: CollectedProxySource[];
@@ -28,10 +30,13 @@ export interface SubscriptionPreflight {
 }
 export interface LocalSourceCollector { isAvailable(): Promise<boolean>; extractNodeUrls(): Promise<string[]> }
 export interface RemoteSourceCollector { collectRemoteNodeSources(): Promise<SourceCollection> }
-export interface ClashConverter {
-  checkHealth(): Promise<boolean>;
-  prepareTemplate?(): Promise<{ reservedNames: readonly string[]; convertToClashByContent(content: string): Promise<string> }>;
+interface ClashRenderer {
   convertToClashByContent(content: string): Promise<string>;
+  convertToClashByProxies?(proxies: ClashProxy[]): Promise<string>;
+}
+export interface ClashConverter extends ClashRenderer {
+  checkHealth(): Promise<boolean>;
+  prepareTemplate?(): Promise<ClashRenderer & { reservedNames: readonly string[] }>;
 }
 export interface UpdateResult {
   externalSources?: ExternalSource[];
@@ -166,20 +171,21 @@ export class ArtifactService {
     const previous = previousSources.filter(source => source.kernel === 'external'
       ? (source.externalSourceId ? activeOwners.has(source.externalSourceId) : legacyOwners.has(source.nodeId))
       : !active || source.nodeId === '__legacy__' || active.includes(source.nodeId));
-    const names = (items: CollectedProxySource[], finalNames: boolean) => (finalNames
-      ? items.map(source => source.url)
-      : buildClashSubscriptionResult(items).content.split('\n').filter(Boolean)).map(url => {
-      try {
-        if (url.startsWith('vmess://')) return String(JSON.parse(Buffer.from(url.slice(8), 'base64').toString()).ps ?? 'vmess');
-        return decodeURIComponent(url.split('#')[1] ?? '代理节点');
-      } catch { return '代理节点'; }
-    });
-    const currentUrls = new Set(sources.map(source => source.url));
-    const previousUrls = new Set(previous.map(source => source.url));
+    const names = (items: CollectedProxySource[], finalNames: boolean) => {
+      if (finalNames) return items.map(source => source.clashProxy?.name ?? MihomoAdapter.parseProxyUri(source.url)?.name ?? '代理节点');
+      return buildClashSubscriptionResult(items).content.split('\n').filter(Boolean).map(url => {
+        try {
+          if (url.startsWith('vmess://')) return String(JSON.parse(Buffer.from(url.slice(8), 'base64').toString()).ps ?? 'vmess');
+          return decodeURIComponent(url.split('#')[1] ?? '代理节点');
+        } catch { return '代理节点'; }
+      });
+    };
+    const currentIdentities = new Set(sources.map(sourceIdentity));
+    const previousIdentities = new Set(previous.map(sourceIdentity));
     const previouslyMixed = previousSources.some(source => source.kernel === 'external');
     const diff = {
-      added: names(sources.filter(source => !previousUrls.has(source.url)), mixed),
-      removed: names(previous.filter(old => !currentUrls.has(old.url)), previouslyMixed),
+      added: names(sources.filter(source => !previousIdentities.has(sourceIdentity(source))), mixed),
+      removed: names(previous.filter(source => !currentIdentities.has(sourceIdentity(source))), previouslyMixed),
     };
     if (!input.force && sources.length < previous.length * (1 - (this.options.policy?.().nodeDropPercent ?? 30) / 100)) {
       throw new PublicationBlockedError(diff, previous.length, sources.length);
@@ -187,37 +193,41 @@ export class ArtifactService {
     if (sources.length === 0) throw new Error(`没有找到有效的代理URL。来源错误: ${warnings.join('; ') || '无可用节点源'}`);
 
     await this.ensureDirectories();
-    const rawContent = sources.map(source => source.url).join('\n');
-    const subscriptionContent = Buffer.from(rawContent).toString('base64');
-    const subscriptionFile = join(this.options.config.staticDir, 'subscription.txt');
-
     await input.onProgress?.('convert');
-    const clashInput = mixed ? { content: rawContent, errors: [] } : buildClashSubscriptionResult(sources);
-    warnings.push(...clashInput.errors);
-    let clashGenerated = false;
-    let clashError: string | undefined;
-    let clashContent: string | undefined;
+    let clashContent: string;
     try {
-      if (!clashInput.content) throw new Error('没有可用于生成 Clash 配置的代理来源');
-      // Clash 产物是纯解析 + 模板生成，并不依赖 mihomo；mihomo 只在可用时做一次校验。
-      // 故 mihomo 不可用时照常生成并写盘（跳过校验），仅记一条警告——绝不因缺 mihomo 丢弃这次更新。
       if (!await this.options.clash.checkHealth()) warnings.push('mihomo 不可用：已生成 Clash 配置但跳过校验');
-      clashContent = await (template ?? this.options.clash).convertToClashByContent(clashInput.content);
-      if (!clashContent || !clashContent.includes('proxies:')) throw new Error('转换结果不包含有效的代理配置');
-      clashGenerated = true;
+      const renderer = template ?? this.options.clash;
+      if (sources.some(source => source.clashProxy)) {
+        if (!renderer.convertToClashByProxies) throw new Error('当前转换器不支持 Clash 节点');
+        const proxies = sources.map(source => {
+          const proxy = source.clashProxy ?? MihomoAdapter.parseProxyUri(source.url);
+          if (!proxy) throw new Error('无法转换代理节点');
+          return proxy;
+        });
+        clashContent = await renderer.convertToClashByProxies(proxies);
+      } else {
+        const clashInput = mixed ? { content: sources.map(source => source.url).join('\n'), errors: [] } : buildClashSubscriptionResult(sources);
+        warnings.push(...clashInput.errors);
+        if (!clashInput.content) throw new Error('没有可用于生成 Clash 配置的代理来源');
+        clashContent = await renderer.convertToClashByContent(clashInput.content);
+      }
+      if (!clashContent.includes('proxies:')) throw new Error('Clash 转换结果不包含有效的代理配置');
     } catch (error) {
       if (mixed || previouslyMixed) throw new Error('外部订阅更新时 Clash 配置转换或校验失败，已保留现有产物');
-      clashError = error instanceof Error ? error.message : String(error);
-      this.options.logger.error('生成Clash配置失败', { error: clashError });
+      throw error;
     }
 
     await input.onProgress?.('validate');
     await input.onProgress?.('publish');
-    const publish = () => this.publishArtifacts([
-      { filename: 'raw.txt', content: rawContent },
-      { filename: 'subscription.txt', content: subscriptionContent },
-      ...(clashContent ? [{ filename: this.options.config.clashFilename, content: clashContent }] : []),
-    ]);
+    const clashFile = join(this.options.config.staticDir, this.options.config.clashFilename);
+    const publish = async () => {
+      const temporary = `${clashFile}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, clashContent, { encoding: 'utf8', mode: 0o600 });
+        await rename(temporary, clashFile);
+      } finally { await rm(temporary, { force: true }); }
+    };
 
     if ((mixed || reads.length) && this.options.external) {
       await this.options.external.publishIfActive(activeCandidates.filter(source => source.kernel === 'external').map(source => source.nodeId), publish, reads);
@@ -227,8 +237,8 @@ export class ArtifactService {
     await input.onProgress?.('backup');
     const timestamp = this.now().toISOString();
     const backupStamp = timestamp.replace(/[:.]/g, '-').slice(0, 19);
-    const backupFile = join(this.options.config.backupDir, `subscription_${backupStamp}.txt`);
-    await copyFile(subscriptionFile, backupFile);
+    const backupFile = join(this.options.config.backupDir, `clash_${backupStamp}.yaml`);
+    await copyFile(clashFile, backupFile);
     const result: UpdateResult = {
       diff,
       ...(snapshot.externalSources ? { externalSources: snapshot.externalSources.map(source => {
@@ -236,19 +246,17 @@ export class ArtifactService {
         return accepted ? { ...source, lastSuccessAt: accepted.attemptedAt } : source;
       }) } : {}),
       success: true,
-      message: `订阅更新成功，共 ${sources.length} 个节点${clashGenerated ? '' : ' (Clash生成失败)'}`,
+      message: `订阅更新成功，共 ${sources.length} 个节点`,
       timestamp,
       nodesCount: sources.length,
-      clashGenerated,
+      clashGenerated: true,
       backupCreated: backupFile,
       durationMs: Date.now() - startedAt,
       ...(warnings.length ? { warnings } : {}),
-      ...(clashError ? { errors: [`Clash生成失败: ${clashError}`] } : {}),
     };
     if (this.options.state) {
-      const status = clashGenerated ? 'success' : 'partial';
       await this.options.state.set('artifact-state/last-update.json', JSON.stringify({
-        status, timestamp, durationMs: result.durationMs, nodesCount: result.nodesCount,
+        status: 'success', timestamp, durationMs: result.durationMs, nodesCount: result.nodesCount,
       })).catch(error => this.options.logger.warn('保存订阅生成状态失败', { error }));
     }
     this.options.logger.info('订阅生成完成', { nodesCount: result.nodesCount, durationMs: result.durationMs });
@@ -257,26 +265,8 @@ export class ArtifactService {
   }
 
   async getFileContent(filename: string): Promise<Buffer> {
-    if (filename.includes('/') || filename.includes('\\') || filename === '.' || filename === '..') throw new Error(`非法的产物文件名: ${filename}`);
+    if (filename !== this.options.config.clashFilename || /[/\\]/.test(filename)) throw new Error('未知订阅产物');
     return readFile(join(this.options.config.staticDir, filename));
-  }
-
-  private async publishArtifacts(files: readonly { filename: string; content: string }[]): Promise<void> {
-    const stamp = `${process.pid}-${Date.now()}`;
-    const prepared = files.map(file => ({
-      ...file, target: join(this.options.config.staticDir, file.filename),
-      temporary: join(this.options.config.staticDir, `.${file.filename}.${stamp}.tmp`),
-    }));
-    try {
-      await Promise.all(prepared.map(file => writeFile(file.temporary, file.content, { encoding: 'utf8', mode: 0o600 })));
-      for (const file of prepared) {
-        if ((await stat(file.temporary)).size === 0) throw new Error(`${file.filename} 临时产物为空`);
-      }
-      for (const file of prepared) await rename(file.temporary, file.target);
-    } catch (error) {
-      await Promise.all(prepared.map(file => rm(file.temporary, { force: true })));
-      throw error;
-    }
   }
 
   private async collectLocal(target: CollectedProxySource[], errors: string[]): Promise<void> {

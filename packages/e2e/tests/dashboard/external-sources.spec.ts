@@ -20,7 +20,7 @@ async function addSource(page: Page, name: string, host: string) {
   await expect(form).toHaveCount(0);
 }
 
-test('管理外部源后生成三种正式产物，支持缓存回退、恢复、停用和删除', async ({ page, browser }, info) => {
+test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停用和删除', async ({ page, browser }, info) => {
   test.setTimeout(90_000);
   const dir = await mkdtemp(join(tmpdir(), 'miobridge-external-e2e-'));
   let primary: string | null = node('primary');
@@ -56,21 +56,19 @@ test('管理外部源后生成三种正式产物，支持缓存回退、恢复�
 
     async function generateAndRead(expected: string[]) {
       const submitted = page.waitForResponse(response => response.url().endsWith('/api/subscription-jobs') && response.request().method() === 'POST');
-      await page.getByRole('button', { name: '生成订阅' }).click();
+      await page.getByRole('button', { name: '更新订阅', exact: true }).click();
       const result = await (await submitted).json();
       expect(result.data?.jobId).toBeTruthy();
       await expect.poll(async () => (await (await page.request.get(`${origin}/api/subscription-jobs/${result.data.jobId}`)).json()).data?.status).toMatch(/^(succeeded|partial)$/);
       await expect(page.getByRole('status').filter({ hasText: '本次任务' })).toContainText(`${expected.length} 个节点`);
-      await expect(page.getByText(/^已发布 · /)).toHaveCount(3);
-      const read = async (name: string) => {
-        const response = await page.request.get(`${origin}/${name}`);
-        expect(response.ok()).toBe(true);
-        return response.text();
-      };
-      const [raw, encoded, clash] = await Promise.all([read('raw.txt'), read('subscription.txt'), read('clash.yaml')]);
+      const output = page.getByRole('region', { name: '本站订阅产物' }).getByRole('listitem');
+      await expect(output).toHaveCount(1);
+      await expect(output).toContainText('clash.yaml');
+      await expect(output).toContainText('已发布');
+      const response = await page.request.get(`${origin}/clash.yaml`);
+      expect(response.ok()).toBe(true);
+      const clash = await response.text();
       const hosts = expected.map(name => `${name}.example.test`).sort();
-      expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe(raw);
-      expect(raw.trim().split('\n').map(url => new URL(url).hostname).sort()).toEqual(hosts);
       expect(parse(clash).proxies.map((proxy: { server: string }) => proxy.server).sort()).toEqual(hosts);
       await expect(page.locator('body')).not.toContainText(secret);
     }

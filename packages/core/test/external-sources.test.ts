@@ -16,7 +16,7 @@ const upstream = `https://owner:${secret}@feed.example/${secret}?key=${secret}`;
 
 it('keeps connection fields in plain and Base64 URI feeds and counts unusable entries', () => {
   for (const input of [proxy, Buffer.from(proxy).toString('base64url')]) {
-    expect(parseExternalSubscription(input)).toEqual({ urls: [proxy], skipReasons: [] });
+    expect(parseExternalSubscription(input)).toEqual({ urls: [proxy], clashProxies: [], skipReasons: [] });
   }
   const input = `${proxy}\nunsupported://user@host.example:80\n${proxy.replace('type=ws', 'type=xhttp')}\nvmess://?`;
   const { urls, skipReasons } = parseExternalSubscription(input);
@@ -25,21 +25,56 @@ it('keeps connection fields in plain and Base64 URI feeds and counts unusable en
   expect(skipReasons.reduce((n, r) => n + r.count, 0)).toBe(3);
 });
 
-it('imports only representable YAML proxies and preserves their connection fields', () => {
+it('collects complete native proxies and ignores upstream configuration', () => {
   const common = { name: 'Point', server: 'node.example', port: 8443, udp: true };
   const connections = [
-    { type: 'ss', cipher: 'aes-128-gcm', password: 'secret:pass' },
+    { type: 'ss', cipher: 'aes-128-gcm', password: 'secret:pass', plugin: 'v2ray-plugin', 'plugin-opts': { mode: 'websocket', path: '/ws', tls: true } },
+    { type: 'anytls', password: 'a', 'idle-session-timeout': 30 },
+    { type: 'future-remote', options: { nested: [true, null, { k: 'v' }] } },
+    { type: 'socks5', username: 'test', password: 'pass', 'dialer-proxy': 'Hop' },
     { type: 'trojan', password: 'secure/secret', network: 'grpc', 'grpc-opts': { 'grpc-service-name': 'rpc' }, sni: 'tls.example', 'skip-cert-verify': true },
     { type: 'vless', uuid: 'u', network: 'tcp', tls: true, servername: 'tls.example', flow: 'xtls-rprx-vision', 'reality-opts': { 'public-key': 'key', 'short-id': 'ab' } },
-    { type: 'vmess', uuid: 'uuid', alterId: 1, cipher: 'auto', tls: true, network: 'ws', 'ws-opts': { path: '/socket', headers: { Host: 'ws.example' } }, servername: 'tls.example', alpn: ['h2'] },
+    { type: 'vmess', uuid: 'uuid', alterId: 1, cipher: 'auto', tls: true, network: 'ws', 'ws-opts': { path: '/socket', headers: { Host: 'ws.example', 'X-Config-File': 'remote-header' } }, servername: 'tls.example', alpn: ['h2'] },
     { type: 'hysteria2', password: 's:ecret', sni: 'h.example', obfs: 'salamander', 'obfs-password': 'opass' },
     { type: 'tuic', uuid: 'tuic-id', password: 'a:b', 'congestion-controller': 'bbr', 'udp-relay-mode': 'native', alpn: ['h3'] },
   ].map(connection => ({ ...common, ...connection }));
   const content = JSON.stringify({ proxies: [...connections, { ...connections[0], plugin: 'unknown' }], 'proxy-groups': [{ name: secret }], rules: [secret], 'external-controller': secret });
   const parsed = parseExternalSubscription(content);
   expect(parsed.skipReasons).toEqual([{ reason: '节点参数暂不支持', count: 1 }]);
-  expect(parsed.urls.map(MihomoAdapter.parseProxyUri)).toMatchObject(connections);
-  expect(parsed.urls.join('\n')).not.toContain(secret);
+  expect(parsed.urls).toEqual([]);
+  expect(parsed.clashProxies).toEqual(connections);
+  expect(JSON.stringify(parsed)).not.toContain(secret);
+});
+
+it('skips special outbounds, local options and malformed nodes individually', () => {
+  const good = { type: 'socks5', name: 'Remote', server: 'remote.example', port: 1080 };
+  const blocked = [
+    ...['direct', 'reject', 'dns', 'exec', 'tailscale', 'zerotier', 'easytier'].map(type => ({ type })),
+    { server: '' }, { port: 65536 }, { name: 1 }, { command: secret }, { 'ca-file': secret },
+    { type: 'ssh', Private_Key: secret }, { type: 'ss', password: 'pass', cipher: 'none', plugin: '/local/plugin' },
+    { 'plugin-opts': { Certificate: secret } }, { 'interface-name': 'lo' },
+  ];
+  const parsed = parseExternalSubscription(JSON.stringify({ proxies: [...blocked.map(fields => ({ ...good, ...fields })), good] }));
+  expect(parsed.clashProxies).toEqual([good]);
+  expect(parsed.skipReasons.reduce((count, item) => count + item.count, 0)).toBe(blocked.length);
+  expect(JSON.stringify(parsed)).not.toContain(secret);
+});
+
+it('preserves YAML aliases, peers-only WireGuard endpoints and port hopping', () => {
+  const parsed = parseExternalSubscription(`defaults: &connection {server: h.example, ports: '2000-3000'}
+proxies:
+  - {<<: *connection, name: HY, type: hysteria2, password: pass}
+  - name: WG
+    type: wireguard
+    ip: 10.0.0.2
+    private-key: aGVsbG8=
+    peers: [{server: w.example, port: 443, public-key: cGVlcg==}]
+`);
+  expect(parsed.skipReasons).toEqual([]);
+  expect(parsed.clashProxies).toEqual([
+    { name: 'HY', type: 'hysteria2', password: 'pass', server: 'h.example', ports: '2000-3000' },
+    { name: 'WG', type: 'wireguard', ip: '10.0.0.2', 'private-key': 'aGVsbG8=', peers: [{ server: 'w.example', port: 443, 'public-key': 'cGVlcg==' }] },
+  ]);
 });
 
 it('restores last-good results across restarts and invalidates snapshots when the URL or enabled state changes', async () => {
@@ -89,6 +124,38 @@ it('restores last-good results across restarts and invalidates snapshots when th
   expect(await open().list()).toEqual([]);
 });
 
+it('replaces legacy URL caches with native proxies only after publication and clears them on a format change', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-external-')); roots.push(root);
+  const paths = createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: root } });
+  const state = new FileStateStore(paths);
+  const reply = vi.fn(async () => proxy);
+  const open = () => new ExternalSourceService(state, reply);
+  const { id } = await open().create({ name: 'feed', url: upstream });
+  const key = 'external-subscriptions/sources.json';
+  const [legacy] = JSON.parse((await state.get(key))!);
+  delete legacy.acceptedClashProxies;
+  await state.set(key, JSON.stringify([{ ...legacy, acceptedUrls: [proxy] }]));
+  const node = { type: 'http', name: 'HTTP', server: 'remote.example', port: 1080, password: secret, headers: { Authorization: secret } };
+  reply.mockResolvedValueOnce(JSON.stringify({ proxies: [node] }));
+  const native = await open().collect();
+  expect(native.reads[0]).toMatchObject({ freshUrls: [], freshClashProxies: [node] });
+  expect(native.sources).toMatchObject([{ url: '', clashProxy: node, externalSourceId: id }]);
+  expect(native.externalSources[0]).toMatchObject({ status: 'success', nodeCount: 1 });
+  await expect(open().publishIfActive([], async () => { throw new Error('publish failed'); }, native.reads)).rejects.toThrow('publish failed');
+  reply.mockRejectedValueOnce(new Error());
+  expect((await open().collect()).sources).toMatchObject([{ url: proxy }]);
+  await open().publishIfActive([], async () => {}, native.reads);
+  reply.mockRejectedValueOnce(new Error());
+  const cached = await open().collect();
+  expect(cached.sources).toEqual(native.sources);
+  expect(cached.externalSources[0]).toMatchObject({ status: 'cached', lastSuccessAt: native.reads[0]!.attemptedAt });
+  expect(JSON.stringify(await open().list())).not.toContain(secret);
+  const links = await open().collect();
+  await open().publishIfActive([], async () => {}, links.reads);
+  reply.mockRejectedValueOnce(new Error());
+  expect((await open().collect()).sources).toEqual(links.sources);
+});
+
 it('checks each destination before connecting, pins public DNS and enforces a total deadline', async () => {
   const resolve = vi.fn(async () => ['8.8.8.8']);
   const request = vi.fn<typeof requestExternalHop>().mockResolvedValue({ content: 'ok' });
@@ -110,6 +177,23 @@ it('checks each destination before connecting, pins public DNS and enforces a to
   request.mockResolvedValue({ location: '/again' });
   await expect(fetchExternalSubscription(upstream, { resolve, request })).rejects.toThrow('次数');
   await expect(fetchExternalSubscription(upstream, { resolve: () => new Promise(() => {}), request, timeoutMs: 10 })).rejects.toThrow('超时');
+});
+
+it('requests the multi-protocol Clash Meta feed from upstreams that select formats by client', async () => {
+  const ss = 'ss://YWVzLTEyOC1nY206c2VjcmV0@ss.example:443#SS';
+  const trojan = { name: 'Trojan', type: 'trojan', server: 't.example', port: 443, password: 'test' };
+  const server = createServer((req, res) => {
+    res.end(/clash\.meta/i.test(req.headers['user-agent'] ?? '')
+      ? JSON.stringify({ proxies: [MihomoAdapter.parseProxyUri(ss), trojan] }) : ss);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('fixture port missing');
+    const { content } = await requestExternalHop(new URL(`http://fixture.invalid:${address.port}/sub`), '127.0.0.1', new AbortController().signal);
+    expect(parseExternalSubscription(content!).clashProxies).toEqual([MihomoAdapter.parseProxyUri(ss), trojan]);
+  } finally { server.close(); await once(server, 'close'); }
 });
 
 it('uses the selected IP for the socket, retains HTTP Host and rejects oversized response bodies', async () => {

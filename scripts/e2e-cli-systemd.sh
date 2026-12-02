@@ -40,14 +40,15 @@ wait_for 20 test -S "/run/user/$uid/bus" || fail "user systemd bus did not appea
 
 provider_dir="$TEST_HOME/.config/miobridge/dist/dashboard"
 data_dir="$TEST_HOME/.config/miobridge/www"
-install -d -m 0755 -o "$TEST_USER" -g "$TEST_USER" "$provider_dir/artifact" "$data_dir"
-cat > "$provider_dir/provider.json" <<'EOF'
-{"schemaVersion":2,"dashboardVersion":"e2e","artifactRoot":"artifact","spaFallback":true,"reservedPaths":["/api","/health","/subscription.txt","/clash.yaml","/raw.txt"]}
-EOF
-printf '<main>MioBridge E2E</main>\n' > "$provider_dir/artifact/index.html"
-printf 'subscription\n' > "$data_dir/subscription.txt"
+# Exercise the provider from the same release archive as the CLI.
+install -d -m 0755 -o "$TEST_USER" -g "$TEST_USER" "$provider_dir" "$data_dir"
+cp -R "$(dirname "$CLI_BINARY")/dashboard/." "$provider_dir/"
 printf 'proxies: []\n' > "$data_dir/clash.yaml"
-printf 'raw\n' > "$data_dir/raw.txt"
+# Older installations may have copies in the data directory or static web root.
+for name in subscription.txt raw.txt; do
+  printf 'retired subscription\n' > "$data_dir/$name"
+  cp "$data_dir/$name" "$provider_dir/artifact/$name"
+done
 chown -R "$TEST_USER:$TEST_USER" "$TEST_HOME/.config"
 
 # Separate invocations model a fresh shell after logout/reconnect. Linger keeps
@@ -60,10 +61,16 @@ wait_for 20 curl -fsS "http://127.0.0.1:$TEST_PORT/health" >/dev/null || fail "p
 subscription_url="$(run_as_user "$TEST_HOME/.local/bin/miobridge" subscription url)"
 subscription_query="${subscription_url#*\?}"
 [[ "$subscription_query" == token=* ]] || fail "new install did not protect subscription URLs"
-for path in /subscription.txt /clash.yaml /raw.txt; do
-  status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TEST_PORT$path")"
-  [[ "$status" == 401 ]] || fail "unprotected compatibility URL: $path"
-  curl -fsS "http://127.0.0.1:$TEST_PORT$path?$subscription_query" >/dev/null || fail "authenticated compatibility URL failed: $path"
+[[ "${subscription_url%%\?*}" == */clash.yaml ]] || fail "unexpected subscription path"
+base_url="http://127.0.0.1:$TEST_PORT"
+status="$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/clash.yaml")"
+[[ "$status" == 401 ]] || fail "anonymous Clash download returned $status"
+curl -fsS "$base_url/clash.yaml?$subscription_query" | cmp - "$data_dir/clash.yaml" || fail "authenticated Clash download differs from published file"
+for path in /subscription.txt /raw.txt; do
+  for query in '' "?$subscription_query"; do
+    status="$(curl -sS -o /dev/null -w '%{http_code}' "$base_url$path$query")"
+    [[ "$status" == 404 ]] || fail "retired URL $path returned $status"
+  done
 done
 status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TEST_PORT/api/status")"
 [[ "$status" == 401 ]] || fail "unauthenticated management API was accessible"
@@ -104,6 +111,6 @@ grep -q 'journalctl --user -u miobridge-dashboard.service' /tmp/provider-failure
 # Removing only provider files leaves headless CLI/config ownership intact.
 rm -rf "$provider_dir"
 run_as_user "$TEST_HOME/.local/bin/miobridge" status --json > /tmp/headless-after-removal.json
-grep -q '"subscriptionExists"' /tmp/headless-after-removal.json || fail "headless status failed after provider removal"
+grep -q '"clashExists":true' /tmp/headless-after-removal.json || fail "headless status did not find clash.yaml after provider removal"
 test -d "$TEST_HOME/.config/miobridge" || fail "runtime base unexpectedly removed"
 echo "Linux user-systemd dashboard E2E passed"

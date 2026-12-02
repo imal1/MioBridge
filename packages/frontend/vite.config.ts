@@ -37,18 +37,12 @@ export default defineConfig({
         target: 'http://127.0.0.1:3000',
         changeOrigin: true,
       },
-      '/subscription.txt': {
-        target: 'http://127.0.0.1:3000',
-        changeOrigin: true,
-      },
       '/clash.yaml': {
         target: 'http://127.0.0.1:3000',
         changeOrigin: true,
       },
-      '/raw.txt': {
-        target: 'http://127.0.0.1:3000',
-        changeOrigin: true,
-      },
+      // 旧订阅地址直接返回 404，避免 Vite 回退到 Dashboard 首页。
+      '^/(raw|subscription)\\.txt(?:\\?|$)': { bypass: () => false },
     },
   },
 });

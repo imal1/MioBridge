@@ -19,11 +19,11 @@ metadata:
   `/etc/<kernel>/config.json`, and `/etc/<kernel>/conf` respectively.
 - Core parses and updates `config.yaml` directly; production does not require an
   external YAML executable.
-- Release-owned Mihomo static settings, policy groups, and rules live only in
-  `~/.config/miobridge/template.yaml`; it is a release-owned, runtime-read-only
-  resource that upgrades replace atomically. Core reads it without writing,
-  reserves `proxies`, and replaces `__MIOBRIDGE_NODES__` placeholders only in
-  the generated document.
+- The release ships Mihomo settings, policy groups and rules in `template.yaml`.
+  `template.user.yaml` takes precedence. When an upgrade stages `template.yaml.new`,
+  Core selects it only if the base matches a known previous release and the staged
+  file matches the current release. Other locally edited templates stay active.
+  Core expands `__MIOBRIDGE_NODES__` only in the generated document.
 - Whole-document config writes pass YAML syntax, strict known-shape, and field
   semantic validation before an atomic raw-source replacement.
 - `app.port` defaults the dashboard port. The user unit passes

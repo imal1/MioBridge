@@ -570,9 +570,8 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     ['Notifications', 'POST', '/api/notifications/test', '发送 Webhook 测试通知'],
     ['Notifications', 'GET', '/api/notifications/history', '查询通知投递历史'],
     ['Compatibility', 'GET', '/health', '公共健康检查'],
-    ['Compatibility', 'GET', '/raw.txt', '原始节点产物'],
-    ['Compatibility', 'GET', '/subscription.txt', 'Base64 订阅产物'],
     ['Compatibility', 'GET', '/clash.yaml', 'Clash YAML 产物'],
+    ['Artifacts', 'GET', '/api/file/clash', '下载 Clash YAML 产物'],
     ['Compatibility', 'POST', '/api/update', '兼容订阅生成端点'],
     ['Onboarding', 'POST', '/api/onboarding/local', '准备本机服务器档案'],
     ['Compatibility', 'GET', '/api/update', '返回 405；请使用 POST'],
@@ -608,7 +607,7 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
           tags: [tag], summary, ...(tag === 'Deprecated' ? { deprecated: true } : {}),
           parameters: parametersFor(method, path),
           ...(body ? { requestBody: body } : {}),
-          ...(sourceRoute ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
+          ...(sourceRoute || path === '/api/file/clash' ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
           responses: sourceRoute ? sourceResponses(method) : {
             [accepted ? 202 : 200]: { description: accepted ? '任务已接受并进入队列' : '成功' },
             400: { description: '请求字段无效' },
@@ -662,9 +661,11 @@ const QUERY_PARAMETERS: Record<string, OpenApiParameter[]> = {
     { name: 'to', in: 'query', required: false, description: '结束时间（ISO 8601）', schema: { type: 'string', format: 'date-time' } },
     { name: 'q', in: 'query', required: false, description: '全文关键字', schema: STRING_SCHEMA },
   ],
-  'GET /raw.txt': [{ name: 'download', in: 'query', required: false, description: '为真时以附件下载而非内联展示', schema: STRING_SCHEMA }],
-  'GET /subscription.txt': [{ name: 'download', in: 'query', required: false, description: '为真时以附件下载而非内联展示', schema: STRING_SCHEMA }],
-  'GET /clash.yaml': [{ name: 'download', in: 'query', required: false, description: '为真时以附件下载而非内联展示', schema: STRING_SCHEMA }],
+  'GET /clash.yaml': [
+    { name: 'token', in: 'query', required: false, description: '启用订阅鉴权时需要订阅令牌', schema: STRING_SCHEMA },
+    { name: 'download', in: 'query', required: false, description: '为真时以附件下载', schema: STRING_SCHEMA },
+  ],
+  'GET /api/file/clash': [{ name: 'download', in: 'query', required: false, description: '为真时以附件下载', schema: STRING_SCHEMA }],
 };
 
 const HEADER_PARAMETERS: Record<string, OpenApiParameter[]> = {
@@ -678,7 +679,7 @@ const HEADER_PARAMETERS: Record<string, OpenApiParameter[]> = {
 
 const PATH_PARAMETER_DESCRIPTIONS: Record<string, string> = {
   id: '资源 ID',
-  name: '产物文件名',
+  name: 'Clash 产物文件名（clash.yaml）',
   component: '组件名：agent、mihomo、sing-box、xray 或 v2ray',
   action: '维护动作：start、stop 或 restart',
 };
@@ -816,7 +817,7 @@ const REQUEST_BODIES: Record<string, Record<string, unknown>> = {
   'PATCH /api/subscription-sources/{id}': jsonBody('只提交需要更改的字段，保留原地址时省略 url', true, {
     ...objectSchema(SOURCE_INPUT_PROPERTIES), additionalProperties: false,
   }),
-  'POST /api/artifacts/validate': jsonBody('验证正式产物', false, objectSchema({ name: STRING_SCHEMA })),
+  'POST /api/artifacts/validate': jsonBody('验证正式产物', false, objectSchema({ name: { type: 'string', enum: ['clash.yaml'] } })),
   'PUT /api/subscription-policy': jsonBody('保存定时生成与状态阈值策略', true, objectSchema({
     enabled: { type: 'boolean' },
     cron: { type: 'string', description: '五段式 cron 表达式' },

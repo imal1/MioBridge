@@ -34,6 +34,10 @@ export function registerCoreRoutes(
     handler: async (_req: DashboardRequest, res: DashboardResponse) => {
       try {
         const result = await deps.core.updateSubscription();
+        if (!result.success || !result.clashGenerated) {
+          res.status(500).json({ success: false, error: result.errors?.join('；') || result.message, timestamp: NOW() });
+          return;
+        }
         res.json({ success: true, data: result, message: '订阅更新成功', timestamp: NOW() });
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Unknown error';
@@ -63,38 +67,19 @@ export function registerCoreRoutes(
     },
   });
 
-  // ── Artifact file routes (compatibility URLs) ──────────────────────
-
-  const FILE_MAP: Record<string, { filename: string; contentType: string }> = {
-    subscription: { filename: 'subscription.txt', contentType: 'text/plain; charset=utf-8' },
-    clash: { filename: 'clash.yaml', contentType: 'text/yaml; charset=utf-8' },
-    raw: { filename: 'raw.txt', contentType: 'text/plain; charset=utf-8' },
-  };
-
-  for (const [name, entry] of Object.entries(FILE_MAP)) {
-    registrar.register({
-      method: 'GET',
-      path: `/api/file/${name}`,
-      handler: async (req: DashboardRequest, res: DashboardResponse) => {
-        try {
-          const content = String(await deps.core.artifacts.getFileContent(entry.filename));
-          res.header('Content-Type', entry.contentType);
-          res.header('Content-Disposition', contentDisposition(req.query, entry.filename));
-          res.text(content);
-        } catch (error: unknown) {
-          const msg = error instanceof Error ? error.message : 'Unknown error';
-          if (name === 'raw') {
-            res.status(404).json({
-              success: false,
-              error: `获取原始链接失败: ${msg}`,
-              message: '请确保 raw.txt 文件存在于数据目录中',
-              timestamp: NOW(),
-            });
-          } else {
-            res.status(404).text(`获取文件失败: ${msg}`);
-          }
-        }
-      },
-    });
-  }
+  registrar.register({
+    method: 'GET',
+    path: '/api/file/clash',
+    handler: async (req, res) => {
+      try {
+        const content = String(await deps.core.artifacts.getFileContent('clash.yaml'));
+        res.header('Content-Type', 'text/yaml; charset=utf-8');
+        res.header('Content-Disposition', contentDisposition(req.query, 'clash.yaml'));
+        res.text(content);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Unknown error';
+        res.status(404).text(`获取文件失败: ${msg}`);
+      }
+    },
+  });
 }

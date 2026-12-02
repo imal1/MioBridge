@@ -150,27 +150,19 @@ describe('node endpoint settings in generated artifacts', () => {
       ...(localNodeProxy ? { localNodeProxy } : {}),
     });
     const result = await service.updateSubscription();
-    const raw = await readFile(join(config.staticDir, 'raw.txt'), 'utf8');
-    const subscription = Buffer.from(await readFile(join(config.staticDir, 'subscription.txt'), 'utf8'), 'base64').toString('utf8');
     const clash = YAML.parse(await readFile(join(config.staticDir, 'clash.yaml'), 'utf8'));
-    return { result, raw, subscription, clash };
+    return { result, clash };
   }
 
-  it('publishes domain, SNI, strict verification and the display name to raw, Base64 and Clash, including policy groups', async () => {
+  it('publishes domain, SNI, strict verification and the display name to Clash proxies and policy groups', async () => {
     const proxy: NodeProxyConfig = { ...strict, displayName: 'HT' };
     const untouched = 'trojan://pw@198.51.100.9:443?security=tls&allowInsecure=1&insecure=1#233boy-trojan-198.51.100.9';
-    const { raw, subscription, clash } = await generate([
+    const { clash } = await generate([
       { url: TROJAN, kernel: 'sing-box', nodeId: 'ht', location: '香港', proxy },
       { url: HYSTERIA2, kernel: 'sing-box', nodeId: 'ht', location: '香港', proxy },
       { url: untouched, kernel: 'sing-box', nodeId: 'jp', location: '日本' },
     ]);
 
-    expect(raw.split('\n')).toEqual([
-      'trojan://p%40ss@ht.example.com:8443?type=tcp&security=tls&sni=ht.example.com#HT%20Trojan',
-      'hysteria2://secret@ht.example.com:8444?alpn=h3&sni=ht.example.com#HT%20Hysteria2',
-      untouched,
-    ]);
-    expect(subscription).toBe(raw);
     expect(clash.proxies).toEqual([
       { name: 'HT Trojan', type: 'trojan', server: 'ht.example.com', port: 8443, password: 'p@ss', network: 'tcp', 'skip-cert-verify': false, sni: 'ht.example.com' },
       { name: 'HT Hysteria2', type: 'hysteria2', server: 'ht.example.com', port: 8444, password: 'secret', 'skip-cert-verify': false, sni: 'ht.example.com', alpn: ['h3'] },
@@ -193,10 +185,11 @@ describe('node endpoint settings in generated artifacts', () => {
   });
 
   it('applies the local node profile to locally collected sources and rescues loopback endpoints', async () => {
-    const { raw, result } = await generate([], async () => ({ server: 'main.example.com', certVerify: 'strict' }), [
+    const { clash, result } = await generate([], async () => ({ server: 'main.example.com', certVerify: 'strict' }), [
       'trojan://pw@127.0.0.1:443?security=tls&insecure=1#local',
     ]);
-    expect(raw).toBe('trojan://pw@main.example.com:443?security=tls#local');
+    expect(clash.proxies).toMatchObject([{ name: '本机 local', type: 'trojan', server: 'main.example.com', port: 443,
+      password: 'pw', 'skip-cert-verify': false }]);
     expect((result.warnings ?? []).filter(warning => warning.includes('不可路由'))).toEqual([]);
   });
 

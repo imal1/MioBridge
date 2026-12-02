@@ -47,7 +47,7 @@ describe('dashboard foreground lifecycle', () => {
     expect(result).toMatchObject({ exitCode: 7, healthUrl: 'http://127.0.0.1:4321/health' });
   });
 
-  it('serves core APIs, compatibility files, and SPA routes in one process', async () => {
+  it('serves only Clash subscriptions alongside authenticated APIs and SPA routes', async () => {
     const { root } = await providerFixture();
     const port = await freePort();
     const controller = new AbortController();
@@ -56,6 +56,9 @@ describe('dashboard foreground lifecycle', () => {
     await writeFile(join(dataDirectory, 'subscription.txt'), 'subscription');
     await writeFile(join(dataDirectory, 'clash.yaml'), 'proxies: []');
     await writeFile(join(dataDirectory, 'raw.txt'), 'raw');
+    for (const name of ['raw.txt', 'subscription.txt', 'clash.yaml']) {
+      await writeFile(join(root, name), 'stale static copy');
+    }
     const composition = createNodeCore({
       platformBaseDir: join(root, '..', '..', '..'),
       mihomo: {
@@ -70,7 +73,7 @@ describe('dashboard foreground lifecycle', () => {
     await new AuthService(composition.core.state).ensure(false);
     const running = runNodeDashboardServer({
       host: '127.0.0.1', port, root,
-      reservedPaths: ['/api', '/health', '/subscription.txt', '/clash.yaml', '/raw.txt'],
+      reservedPaths: [],
       fallbackToIndex: true,
       signal: controller.signal,
       dependencies: createNodeDashboardDependencies(composition),
@@ -102,7 +105,20 @@ describe('dashboard foreground lifecycle', () => {
     expect((await fetch(`http://127.0.0.1:${port}/api/status`, { headers })).status).toBe(200);
     expect((await fetch(`http://127.0.0.1:${port}/api/cluster/status`, { headers })).status).toBe(200);
     expect((await fetch(`http://127.0.0.1:${port}/api/yaml/frontend`, { headers })).status).toBe(200);
-    expect(await (await fetch(`http://127.0.0.1:${port}/subscription.txt`)).text()).toBe('subscription');
+    const get = (path: string) => fetch(`http://127.0.0.1:${port}${path}`);
+    expect((await get('/health')).status).toBe(200);
+    expect(await (await get('/clash.yaml')).text()).toBe('proxies: []');
+    await composition.core.auth.enableSubscriptions();
+    expect((await get('/clash.yaml')).status).toBe(401);
+    const update = await fetch(`http://127.0.0.1:${port}/api/update`, { method: 'POST', headers });
+    expect(update.status).toBe(500);
+    expect(await update.json()).toMatchObject({ success: false });
+    expect(await (await get(`/clash.yaml?token=${auth.subscription_token}`)).text()).toBe('proxies: []');
+    expect((await get('/api/file/clash')).status).toBe(401);
+    expect(await (await fetch(`http://127.0.0.1:${port}/api/file/clash`, { headers })).text()).toBe('proxies: []');
+    for (const path of ['/raw.txt', '/subscription.txt', '/raw%2etxt', '/clash%2eyaml', '/api/file/raw', '/api/file/subscription']) {
+      expect((await fetch(`http://127.0.0.1:${port}${path}`, { headers })).status).toBe(404);
+    }
     expect(await (await fetch(`http://127.0.0.1:${port}/nodes`)).text()).toContain('MioBridge');
     expect(await (await fetch(`http://127.0.0.1:${port}/__test__/control?scenario=e2e`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reset: true }),

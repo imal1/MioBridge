@@ -27,7 +27,6 @@ export interface FixtureNode {
   online: boolean;
   latency?: number;
   nodesCount?: number;
-  subscriptionExists?: boolean;
   clashExists?: boolean;
   mihomoAvailable?: boolean;
   mihomoVersion?: string;
@@ -82,7 +81,7 @@ export interface FixtureSubscriptionJob {
   idempotencyKey: string;
   actorRole: 'admin';
   status: 'queued' | 'running' | 'succeeded' | 'partial' | 'failed';
-  step: 'collect' | 'parse' | 'deduplicate' | 'encode' | 'convert' | 'validate' | 'publish' | 'backup' | 'done';
+  step: 'collect' | 'convert' | 'validate' | 'publish' | 'backup' | 'done';
   progress: number;
   message: string;
   sourcesTotal: number;
@@ -106,7 +105,7 @@ export interface RecordedRequest {
 }
 
 export interface ArtifactFixture {
-  readonly name: 'raw.txt' | 'subscription.txt' | 'clash.yaml';
+  readonly name: 'clash.yaml';
   content: string;
   exists: boolean;
   valid: boolean;
@@ -187,7 +186,7 @@ function baselineNodes(): FixtureNode[] {
         { type: 'xray', detected: true, monitored: false, accessible: false, nodesCount: 0, version: '25.1-e2e', configPaths: ['/etc/xray/config.json'] },
         { type: 'v2ray', detected: false, monitored: false, accessible: false, nodesCount: 0, configPaths: [] },
       ],
-      online: true, latency: 12, nodesCount: 3, subscriptionExists: true, clashExists: true,
+      online: true, latency: 12, nodesCount: 3, clashExists: true,
       mihomoAvailable: true, mihomoVersion: 'v1.19.0-e2e', version: '1.0.0-e2e', uptime: 7200,
       agent: { deployed: true, version: '1.0.0-e2e', status: 'running', lastDeploy: now(), port: 3001, serviceMode: 'user', runtimeUser: 'miobridge' },
       lastError: 'fixture recent error',
@@ -207,11 +206,17 @@ function baselineNodes(): FixtureNode[] {
   ];
 }
 
-function baselineArtifacts(): ArtifactFixture[] {
+export const subscriptionSteps: Array<Pick<FixtureSubscriptionJob, 'step' | 'progress' | 'message'>> = [
+  { step: 'collect', progress: 10, message: '采集本机与远端来源' },
+  { step: 'convert', progress: 50, message: '生成 Clash 配置' },
+  { step: 'validate', progress: 75, message: '验证 Clash 配置' },
+  { step: 'publish', progress: 90, message: '发布 clash.yaml' },
+  { step: 'backup', progress: 97, message: '保存订阅备份并清理保留范围' },
+];
+
+export function baselineArtifacts(): ArtifactFixture[] {
   const updatedAt = now();
   return [
-    { name: 'raw.txt', content: 'vless://e2e@example.invalid:443#fixture\n', exists: true, valid: true, updatedAt, freshness: 'fresh' },
-    { name: 'subscription.txt', content: 'dmxlc3M6Ly9lMmVAZXhhbXBsZS5pbnZhbGlkOjQ0Mw==\n', exists: true, valid: true, updatedAt, freshness: 'fresh' },
     { name: 'clash.yaml', content: 'proxies:\n  - name: e2e\n    type: vless\n    server: example.invalid\n    port: 443\n', exists: true, valid: true, updatedAt, freshness: 'fresh' },
   ];
 }
@@ -283,7 +288,7 @@ export function seedSubscriptionJob(state: HarnessState, status: FixtureSubscrip
     ...(status === 'partial' ? { clashGenerated: !clashFailed } : {}),
     id, idempotencyKey: `fixture-${id}`, actorRole: 'admin', status,
     step: terminal ? 'done' : status === 'running' ? 'convert' : 'collect',
-    progress: terminal ? 100 : status === 'running' ? 68 : 0,
+    progress: terminal ? 100 : status === 'running' ? 50 : 0,
     message: status === 'succeeded' ? '订阅生成完成' : status === 'partial' ? '部分来源失败' : status === 'failed' ? '订阅生成失败' : status === 'running' ? '正在转换' : '已进入队列',
     sourcesTotal: 3, sourcesSucceeded: status === 'failed' ? 0 : status === 'partial' ? 2 : 3,
     nodesGenerated: status === 'failed' ? 0 : 4,
@@ -294,21 +299,11 @@ export function seedSubscriptionJob(state: HarnessState, status: FixtureSubscrip
     ...(status === 'succeeded' || status === 'partial' ? { backupId: `backup-${id}` } : {}),
   };
   state.subscriptionJobs.set(id, job);
-  const runningSteps: Array<Pick<FixtureSubscriptionJob, 'step' | 'progress' | 'message'>> = [
-    { step: 'collect', progress: 10, message: '采集本机与远端来源' },
-    { step: 'parse', progress: 25, message: '解析代理来源' },
-    { step: 'deduplicate', progress: 40, message: '去重并整理代理节点' },
-    { step: 'encode', progress: 55, message: '编码订阅内容' },
-    { step: 'convert', progress: 68, message: '生成 Clash 衍生产物' },
-    { step: 'validate', progress: 82, message: '验证每个订阅产物' },
-    { step: 'publish', progress: 92, message: '发布正式产物' },
-    { step: 'backup', progress: 97, message: '保存订阅备份并清理保留范围' },
-  ];
   const visibleSteps = status === 'queued'
     ? []
     : status === 'running'
-      ? runningSteps.slice(0, 5)
-      : runningSteps;
+      ? subscriptionSteps.slice(0, 2)
+      : subscriptionSteps;
   const eventInputs = [
     { status: 'queued' as const, step: 'collect' as const, progress: 0, message: '订阅生成任务已进入队列' },
     ...visibleSteps.map(step => ({ ...step, status: 'running' as const })),

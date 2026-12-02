@@ -18,7 +18,7 @@ function renderWithClient(ui: React.ReactElement) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
 
-const status = { rawExists: true, subscriptionExists: true, clashExists: true, mihomoAvailable: true, nodesCount: 12, uptime: 120, version: '1.0.0', mihomoVersion: '1.19.0' }
+const status = { clashExists: true, mihomoAvailable: true, nodesCount: 12, uptime: 120, version: '1.0.0', mihomoVersion: '1.19.0' }
 const cluster = { totalNodes: 2, onlineNodes: 1, totalProxies: 12, nodes: [
   { nodeId: 'node-sg', name: '新加坡', location: '新加坡', configuredKernels: [{ type: 'sing-box' as const }, { type: 'xray' as const }], kernels: [{ type: 'sing-box' as const, detected: true, monitored: true, accessible: true, nodesCount: 8, configPaths: [] }], online: true, agent: { deployed: true, version: '1.0.0', status: 'running' as const, lastDeploy: '' } },
   { nodeId: 'node-jp', name: '东京', location: '东京', configuredKernels: [{ type: 'xray' as const }, { type: 'v2ray' as const }], kernels: [], online: false, agent: { deployed: true, version: '1.0.0', status: 'running' as const, lastDeploy: '' } },

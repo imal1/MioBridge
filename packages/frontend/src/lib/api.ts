@@ -104,12 +104,8 @@ const apiClient = ky.create({
 });
 
 export interface ApiStatus {
-  subscriptionExists: boolean;
   clashExists: boolean;
-  rawExists: boolean;
   mihomoAvailable: boolean;
-  subscriptionLastUpdated?: string;
-  subscriptionSize?: number;
   clashLastUpdated?: string;
   clashSize?: number;
   nodesCount?: number;

@@ -28,7 +28,8 @@ export async function metricHistory(state: StateStore, cutoff: number): Promise<
     if (!Number.isFinite(timestamp) || timestamp < cutoff) continue;
     result.push(...parseLines(await state.get(key)).filter(item => Date.parse(item.timestamp) >= cutoff));
   }
-  return result.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  return result.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+    .map(snapshot => ({ ...snapshot, artifacts: { clash: snapshot.artifacts?.clash } }));
 }
 function parseLines(raw: string | null): MetricsSnapshot[] {
   return (raw ?? '').split('\n').flatMap(line => {

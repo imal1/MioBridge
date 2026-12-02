@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CircleCheck, CircleAlert, Rss } from 'lucide-react'
+import { CircleCheck, CircleAlert, RefreshCw, Rss } from 'lucide-react'
 import { SubscriptionLinks } from '@/components/SubscriptionLinks'
 import { Button } from '@/components/ui/button'
 import { useConvertModal } from '@/context/AppContext'
-import { useArtifacts, useSubscriptionJobs } from '@/lib/queries'
-import type { ArtifactState, SubscriptionJob } from '@/lib/types'
+import { subscriptionErrorMessage } from '@/lib/errorMessage'
+import { useArtifacts, useStartSubscriptionJob, useSubscriptionJobs } from '@/lib/queries'
+import type { SubscriptionJob } from '@/lib/types'
 
-function updateFailed(job: SubscriptionJob, file: ArtifactState['name']) {
+function updateFailed(job: SubscriptionJob) {
   if (job.status === 'failed' || job.status === 'blocked') return true
-  if (job.status !== 'partial' || file !== 'clash.yaml') return false
+  if (job.status !== 'partial') return false
   // Older jobs only recorded a conversion failure in the errors array.
   return job.clashGenerated === undefined
     ? job.errors.some(error => error.startsWith('Clash生成失败:'))
@@ -17,22 +18,47 @@ function updateFailed(job: SubscriptionJob, file: ArtifactState['name']) {
 }
 
 export default function SubscriptionHome() {
-  const [file, setFile] = useState<ArtifactState['name']>('clash.yaml')
   const artifacts = useArtifacts({ refetchInterval: 5000 })
   const jobs = useSubscriptionJobs({ refetchInterval: 5000 })
+  const start = useStartSubscriptionJob()
+  const submitting = useRef(false)
+  const [submissionError, setSubmissionError] = useState('')
+  const updating = start.isPending || jobs.data?.some(job => job.status === 'queued' || job.status === 'running')
+  const updateDisabled = updating || jobs.isPending || jobs.isError
   const { open } = useConvertModal()
-  const files = artifacts.data ?? []
-  const artifact = files.find(item => item.name === file)
+  const artifact = artifacts.data?.find(item => item.name === 'clash.yaml')
   const usable = Boolean(artifact?.exists && artifact.valid)
   const latest = jobs.data?.find(job => job.status !== 'running' && job.status !== 'queued')
-  const failed = latest && updateFailed(latest, file)
+  const failed = latest && updateFailed(latest)
   const lastSuccess = artifact?.updatedAt && usable ? artifact.updatedAt : jobs.data?.find(job =>
-    job.status === 'succeeded' || (job.status === 'partial' && !updateFailed(job, file)))?.finishedAt
-  const empty = artifacts.isSuccess && !files.some(item => item.exists)
-  const title = artifacts.isPending ? '正在检查订阅…' : artifacts.isError ? '无法读取订阅状态' : usable ? '订阅可用' : empty ? '尚未生成订阅' : '所选订阅格式不可用'
+    job.status === 'succeeded' || (job.status === 'partial' && !updateFailed(job)))?.finishedAt
+  const empty = artifacts.isSuccess && !artifact?.exists
+  const title = artifacts.isPending ? '正在检查订阅…' : artifacts.isError ? '无法读取订阅状态' : usable ? '订阅可用' : empty ? '尚未生成订阅' : 'Clash 订阅不可用'
   const Icon = usable ? CircleCheck : artifacts.isPending ? Rss : CircleAlert
+
+  async function update() {
+    if (updateDisabled || submitting.current) return
+    submitting.current = true
+    setSubmissionError('')
+    const fallback = '无法创建订阅任务'
+    try {
+      const result = await start.mutateAsync()
+      if (!result.success || !result.data?.jobId) setSubmissionError(subscriptionErrorMessage(result.error, fallback))
+    } catch (cause) {
+      setSubmissionError(subscriptionErrorMessage(cause, fallback))
+    } finally {
+      submitting.current = false
+    }
+  }
+
   return <div className="max-w-3xl space-y-5">
-    <h1 className="text-2xl font-bold">订阅</h1>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h1 className="text-2xl font-bold">订阅</h1>
+      <Button size="sm" disabled={updateDisabled} onClick={update}>
+        <RefreshCw aria-hidden="true" />{updating ? '更新中…' : '更新订阅'}
+      </Button>
+    </div>
+    {submissionError && <p role="alert" className="text-sm text-destructive">提交更新失败：{submissionError}</p>}
     <section className="mb-card space-y-5 p-5 sm:p-7">
       <div className="space-y-1" aria-live="polite">
         <h2 className="flex items-center gap-2 text-xl font-semibold"><Icon aria-hidden="true" className="size-5 text-primary" />{title}</h2>
@@ -43,8 +69,8 @@ export default function SubscriptionHome() {
         {empty && <p>请先<Link className="underline" to="/sources">添加外部订阅源</Link>或<Link className="underline" to="/nodes?intent=add">添加服务器</Link>，已有来源可直接生成。</p>}
         {artifact?.validationError && <p role="alert">{artifact.validationError}</p>}
       </div>
-      <SubscriptionLinks file={file} onFileChange={setFile} availableFiles={files.filter(item => item.exists && item.valid).map(item => item.name)} updatedAt={artifact?.updatedAt} />
+      <SubscriptionLinks available={usable} updatedAt={artifact?.updatedAt} />
     </section>
-    <div className="flex flex-wrap gap-2"><Button asChild variant="outline" size="sm"><Link to="/manage/jobs">手动生成</Link></Button><Button variant="outline" size="sm" onClick={open}>临时转换</Button></div>
+    <div className="flex flex-wrap gap-2"><Button asChild variant="outline" size="sm"><Link to="/manage/jobs">任务历史</Link></Button><Button variant="outline" size="sm" onClick={open}>临时转换</Button></div>
   </div>
 }

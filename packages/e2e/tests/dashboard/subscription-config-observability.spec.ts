@@ -35,9 +35,8 @@ async function grantClipboard(page: Page): Promise<void> {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 }
 
-/** 管理页的「输出订阅文件」表格按公共路径标识每个文件。 */
-function artifactRow(page: Page, name: 'raw.txt' | 'subscription.txt' | 'clash.yaml'): Locator {
-  return page.locator('tbody tr').filter({ hasText: `/${name}` });
+function outputRows(page: Page): Locator {
+  return page.getByRole('table', { name: '输出订阅文件' }).locator('tbody tr');
 }
 
 /** 健康检查的每一项是「标签 + 明细」两行，断言明细时要限定在同一格内。 */
@@ -170,16 +169,15 @@ test.describe('E10 · 订阅预检与正式生成', () => {
       };
     }), `/api/subscription-jobs/${encodeURIComponent(body.data.jobId)}/events`);
 
-    // 正式管线是 采集 → 解析 → 去重 → 编码 → 转换 → 验证 → 发布 → 备份 → 完成，
-    // 每一步都单独上报一次 progress，事件号为 8 位零填充且严格递增。
+    // 事件号为 8 位零填充且严格递增。
     expect(new Set(events.map(event => event.eventType))).toEqual(new Set(['progress']));
     expect(events.map(event => event.eventId))
       .toEqual(events.map((_, index) => String(index + 1).padStart(8, '0')));
     expect(events.map(event => event.data.step)).toEqual([
-      'collect', 'collect', 'parse', 'deduplicate', 'encode', 'convert', 'validate', 'publish', 'backup', 'done',
+      'collect', 'collect', 'convert', 'validate', 'publish', 'backup', 'done',
     ]);
     expect(events.map(event => event.data.status)).toEqual([
-      'queued', ...Array<string>(8).fill('running'), 'succeeded',
+      'queued', ...Array<string>(5).fill('running'), 'succeeded',
     ]);
     for (const event of events) {
       expect(event.data).toMatchObject({
@@ -279,87 +277,105 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 });
 
 test.describe('E12 · 正式订阅文件', () => {
-  test('启用订阅令牌后三个正式订阅文件可验证、预览、复制 URL 和下载', async ({ page, request }) => {
+  test('启用令牌后仅分发 Clash 配置，支持验证、预览、复制 URL 和下载', async ({ page, request }) => {
     expect((await request.post('/api/auth/subscription')).ok()).toBe(true);
     const session = await (await request.get('/api/auth/session')).json();
     expect(session.subscriptionRequired).toBe(true);
     await grantClipboard(page);
     await page.goto('/manage/status');
-    await expect(page.getByText('原始链接', { exact: true })).toBeVisible();
-    await expect(page.getByText('Base64 订阅', { exact: true })).toBeVisible();
-    await expect(page.getByText('Clash 配置', { exact: true })).toBeVisible();
+    const row = outputRows(page);
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText('/clash.yaml', { exact: true })).toBeVisible();
 
     const validated = page.waitForResponse(response =>
       response.url().endsWith('/api/artifacts/validate') && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '验证全部' }).click();
+    await page.getByRole('button', { name: /验证/ }).click();
     expect((await validated).ok()).toBeTruthy();
-    await expect(page.getByText('三个正式订阅文件均通过验证')).toBeVisible();
+    await expect(page.locator('[data-sonner-toast][data-type="success"]')).toContainText(/验证/);
 
-    const cases = [
-      { name: 'raw.txt', contentType: 'text/plain' },
-      { name: 'subscription.txt', contentType: 'text/plain' },
-      { name: 'clash.yaml', contentType: 'yaml' },
-    ] as const;
-    for (const item of cases) {
-      const row = artifactRow(page, item.name);
-      await expect(row).toHaveCount(1);
-      const address = new URL(`/${item.name}`, page.url());
-      expect((await request.get(address.href)).status()).toBe(401);
-      address.searchParams.set('token', session.subscriptionToken);
-      const publicResponse = await request.get(address.href);
-      expect(publicResponse.ok()).toBeTruthy();
-      expect(publicResponse.headers()['content-type']).toContain(item.contentType);
-      const expectedContent = await publicResponse.text();
+    const address = new URL('/clash.yaml', page.url());
+    expect((await request.get(address.href)).status()).toBe(401);
+    address.searchParams.set('token', session.subscriptionToken);
+    const response = await request.get(address.href);
+    expect(response.ok()).toBeTruthy();
+    expect(response.headers()['content-type']).toContain('yaml');
+    const content = await response.text();
+    expect(content).toMatch(/^proxies:/m);
 
-      await row.getByRole('button', { name: '复制 URL', exact: true }).click();
-      await expect.poll(() => clipboardText(page)).toBe(address.href);
+    await row.getByRole('button', { name: '复制 URL', exact: true }).click();
+    await expect.poll(() => clipboardText(page)).toBe(address.href);
+    await row.getByRole('button', { name: '预览', exact: true }).click();
+    const preview = page.getByRole('dialog');
+    await expect(preview.getByRole('heading', { name: 'clash.yaml 预览' })).toBeVisible();
+    await expect(preview.locator('pre')).toHaveText(content);
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
 
-      await row.getByRole('button', { name: '预览', exact: true }).click();
-      const preview = page.getByRole('dialog');
-      await expect(preview.getByRole('heading', { name: `${item.name} 预览` })).toBeVisible();
-      await expect(preview.locator('pre')).toHaveText(expectedContent);
-      await page.keyboard.press('Escape');
-      await expect(preview).toBeHidden();
+    const downloaded = page.waitForEvent('download');
+    await row.getByRole('link', { name: '下载', exact: true }).click();
+    const download = await downloaded;
+    expect(download.suggestedFilename()).toBe('MioBridge.yaml');
+    expect(await downloadText(download)).toBe(content);
+  });
 
-      const downloadPromise = page.waitForEvent('download');
-      await row.getByRole('link', { name: '下载', exact: true }).click();
-      const download = await downloadPromise;
-      expect(download.suggestedFilename()).toBe(item.name === 'clash.yaml' ? 'MioBridge.yaml' : item.name);
-      expect(await downloadText(download)).toBe(expectedContent);
+  test('已停用的订阅地址返回 404', async ({ request }) => {
+    for (const path of ['/raw.txt', '/subscription.txt']) {
+      expect((await request.get(path)).status()).toBe(404);
     }
   });
 
-  test('订阅文件缺失时禁用分发动作', async ({ page, control }) => {
+  test('订阅首页可展开和关闭 Clash 地址二维码', async ({ page, baseURL }) => {
+    await page.goto('/');
+    const region = page.getByRole('region', { name: '订阅地址' });
+    await expect(region.getByRole('textbox', { name: '订阅地址' })).toHaveValue(new URL('/clash.yaml', baseURL).href);
+    await region.getByRole('button', { name: '二维码', exact: true }).click();
+    const qr = region.getByRole('img', { name: '订阅地址二维码' });
+    await expect(qr).toBeVisible();
+    await expect(qr).toHaveJSProperty('complete', true);
+    expect(await qr.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await region.getByRole('button', { name: '关闭二维码' }).click();
+    await expect(qr).toBeHidden();
+  });
+
+  test('Clash 配置缺失时禁用分发动作', async ({ page, control }) => {
     await control({ artifactsMissing: true });
     await page.goto('/manage/status');
-    await expect(page.getByText('无效/缺失')).toHaveCount(3);
-    for (const name of ['raw.txt', 'subscription.txt', 'clash.yaml'] as const) {
-      const row = artifactRow(page, name);
-      await expect(row.getByRole('button', { name: '复制 URL', exact: true })).toBeDisabled();
-      await expect(row.getByRole('button', { name: '预览', exact: true })).toBeDisabled();
-      // 下载是 <a download>，禁用只能靠去掉 href；没有 href 的 <a> 连 link role 都不是，
-      // 所以用文本定位，顺带证明它已经不可点。
-      await expect(row.locator('a').filter({ hasText: '下载' })).not.toHaveAttribute('href', /./);
-    }
+    const row = outputRows(page);
+    await expect(row.getByText('/clash.yaml', { exact: true })).toBeVisible();
+    await expect(row.getByText('无效/缺失')).toBeVisible();
+    await expect(row.getByRole('button', { name: '复制 URL', exact: true })).toBeDisabled();
+    await expect(row.getByRole('button', { name: '预览', exact: true })).toBeDisabled();
+    const download = row.locator('a').filter({ hasText: '下载' });
+    await expect(download).toBeVisible();
+    await expect(download).not.toHaveAttribute('href', /./);
     await expect(page.getByText('订阅文件待生成')).toBeVisible();
   });
 
-  test('无效订阅文件显示验证错误，过期订阅文件显示 stale 状态且均保留诊断动作', async ({ page, control }) => {
-    await control({ artifactInvalid: 'raw.txt', artifactStale: 'clash.yaml' });
+  test('Clash 配置无效时可以预览并查看验证结果', async ({ page, control }) => {
+    await control({ artifactInvalid: 'clash.yaml' });
     await page.goto('/manage/status');
-    const invalid = artifactRow(page, 'raw.txt');
-    const stale = artifactRow(page, 'clash.yaml');
-
-    await expect(invalid.getByText('无效/缺失', { exact: true })).toBeVisible();
-    await expect(invalid.getByRole('button', { name: '预览', exact: true })).toBeEnabled();
-    await expect(stale.getByText('已过期', { exact: true })).toBeVisible();
-    await expect(stale.getByRole('link', { name: '下载', exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: '验证全部' }).click();
-    await expect(page.getByText('1 个订阅文件未通过验证')).toBeVisible();
+    const row = outputRows(page).filter({ hasText: '/clash.yaml' });
+    await expect(row.getByText('无效/缺失', { exact: true })).toBeVisible();
+    await expect(row.getByRole('button', { name: '预览', exact: true })).toBeEnabled();
+    await page.getByRole('button', { name: /验证/ }).click();
+    await expect(page.getByText(/未通过验证|验证失败/)).toBeVisible();
   });
 
-  test('验证接口 success:false 时不得报告全部订阅文件通过', async ({ page }) => {
+  test('生成失败后仍可下载上次成功的 Clash 配置', async ({ page, request, control }) => {
+    const previous = await request.get('/clash.yaml');
+    expect(previous.ok()).toBeTruthy();
+    const content = await previous.text();
+    expect(content).toMatch(/^proxies:/m);
+    await control({ subscriptionJobStatus: 'failed', artifactStale: 'clash.yaml' });
+    await page.goto('/manage/status');
+    const row = outputRows(page).filter({ hasText: '/clash.yaml' });
+    await expect(row.getByText('已过期', { exact: true })).toBeVisible();
+    const downloaded = page.waitForEvent('download');
+    await row.getByRole('link', { name: '下载', exact: true }).click();
+    expect(await downloadText(await downloaded)).toBe(content);
+  });
+
+  test('验证接口 success:false 时不得报告 Clash 配置通过', async ({ page }) => {
     await page.route('**/api/artifacts/validate', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -372,15 +388,22 @@ test.describe('E12 · 正式订阅文件', () => {
       }),
     }), { times: 1 });
     await page.goto('/manage/status');
-    await page.getByRole('button', { name: '验证全部' }).click();
-    await expect(page.getByRole('button', { name: '验证全部' })).toBeEnabled();
-    await expect(page.getByText('三个正式订阅文件均通过验证')).toHaveCount(0);
+    const validate = page.getByRole('button', { name: /验证/ });
+    const failed = page.waitForResponse(response => response.url().endsWith('/api/artifacts/validate'));
+    await validate.click();
+    await failed;
+    await expect(validate).toBeEnabled();
+    await expect(page.getByText('fixture validation failure')).toBeVisible();
+    await expect(page.locator('[data-sonner-toast][data-type="success"]')).toHaveCount(0);
   });
 });
 
 test.describe('E13 · 临时转换', () => {
   test('空输入不可提交；有效输入可复制、清空且不修改正式订阅文件', async ({ page, request, snapshot }) => {
-    const before = await (await request.get('/raw.txt')).text();
+    const published = await request.get('/clash.yaml');
+    expect(published.ok()).toBeTruthy();
+    const before = await published.text();
+    expect(before).toMatch(/^proxies:/m);
     await grantClipboard(page);
     await page.goto('/');
     await page.getByRole('button', { name: '临时转换' }).click();
@@ -405,7 +428,9 @@ test.describe('E13 · 临时转换', () => {
     await dialog.getByRole('button', { name: '清空', exact: true }).click();
     await expect(convert).toBeDisabled();
 
-    expect(await (await request.get('/raw.txt')).text()).toBe(before);
+    const after = await request.get('/clash.yaml');
+    expect(after.ok()).toBeTruthy();
+    expect(await after.text()).toBe(before);
     const state = await snapshot();
     expect(requests(state, 'POST', '/api/convert')).toHaveLength(1);
     expect(requests(state, 'POST', '/api/artifacts/validate')).toEqual([]);
@@ -447,7 +472,7 @@ test.describe('E14 · 订阅健康与策略', () => {
   test('健康检查覆盖订阅文件、转换器与公共 URL，开关即时保存且不覆盖待保存草稿', async ({ page, snapshot }) => {
     await page.goto('/manage/jobs');
     await expect(page.getByRole('heading', { name: '健康检查', exact: true })).toBeVisible();
-    for (const label of ['raw.txt', 'subscription.txt', 'clash.yaml', 'mihomo 转换器', '公共兼容 URL', '节点突降阈值']) {
+    for (const label of ['clash.yaml', 'mihomo 转换器', '公共兼容 URL', '节点突降阈值']) {
       await expect(page.getByText(label, { exact: true })).toBeVisible();
     }
 
@@ -565,16 +590,13 @@ test.describe('E14 · 订阅健康与策略', () => {
     expect(exactRequests(await snapshot(), 'PUT', '/api/subscription-policy')).toHaveLength(1);
   });
 
-  test('公共兼容 URL 检查与三个真实订阅文件一致', async ({ page, request }) => {
+  test('公共兼容 URL 检查展示可读的 Clash 订阅地址', async ({ page, request }) => {
     await page.goto('/manage/jobs');
     const check = healthCheck(page, '公共兼容 URL');
-    await expect(check).toContainText('/raw.txt · /subscription.txt · /clash.yaml');
-    // 检查项由 /api/artifacts 汇总，所以三个公共 URL 必须真的可读，否则「通过」是假的。
-    for (const path of ['/raw.txt', '/subscription.txt', '/clash.yaml']) {
-      const response = await request.get(path);
-      expect(response.ok(), path).toBeTruthy();
-      expect((await response.text()).length, path).toBeGreaterThan(0);
-    }
+    await expect(check.getByText('/clash.yaml', { exact: true })).toBeVisible();
+    const response = await request.get('/clash.yaml');
+    expect(response.ok()).toBeTruthy();
+    expect(await response.text()).toMatch(/^proxies:/m);
   });
 
   test('节点突降检查必须由任务历史计算而非硬编码通过', async ({ page }) => {
@@ -994,29 +1016,22 @@ test.describe('E20 · 安全、兼容 URL 与 API contract', () => {
     });
   });
 
-  test('健康检查与三个公共兼容 URL 返回稳定内容类型，未知 API 不落入 SPA', async ({ request }) => {
+  test('健康检查与 Clash 订阅返回约定内容类型，未知 API 不落入 SPA', async ({ request }) => {
     const health = await request.get('/health');
     expect(health.ok()).toBeTruthy();
     expect(await health.json()).toMatchObject({ status: expect.stringMatching(/ok|healthy/) });
 
-    const contracts = [
-      ['/raw.txt', 'text/plain'],
-      ['/subscription.txt', 'text/plain'],
-      ['/clash.yaml', 'text/yaml'],
-    ] as const;
-    for (const [path, contentType] of contracts) {
-      const response = await request.get(path);
-      expect(response.ok(), path).toBeTruthy();
-      expect(response.headers()['content-type'], path).toContain(contentType);
-      // 默认 inline，订阅客户端与「打开」都直接读取内容；
-      // 只有显式 ?download=1 才让浏览器另存为，否则「打开」与「下载」无从区分。
-      expect(response.headers()['content-disposition'], path).toContain('inline');
-      expect((await response.text()).length, path).toBeGreaterThan(0);
+    const response = await request.get('/clash.yaml');
+    expect(response.ok()).toBeTruthy();
+    expect(response.headers()['content-type']).toContain('text/yaml');
+    expect(response.headers()['content-disposition']).toContain('inline');
+    const content = await response.text();
+    expect(content).toMatch(/^proxies:/m);
 
-      const download = await request.get(`${path}?download=1`);
-      expect(download.ok(), path).toBeTruthy();
-      expect(download.headers()['content-disposition'], path).toContain('attachment');
-    }
+    const download = await request.get('/clash.yaml?download=1');
+    expect(download.ok()).toBeTruthy();
+    expect(download.headers()['content-disposition']).toContain('attachment');
+    expect(await download.text()).toBe(content);
 
     const missing = await request.get('/api/not-a-real-route');
     expect(missing.status()).toBe(404);
@@ -1025,9 +1040,7 @@ test.describe('E20 · 安全、兼容 URL 与 API contract', () => {
 
   test('SPA 未调用的只读兼容 API 保持可达且返回约定内容类型', async ({ request }) => {
     const contracts = [
-      { path: '/api/file/subscription', contentType: 'text/plain' },
       { path: '/api/file/clash', contentType: 'text/yaml' },
-      { path: '/api/file/raw', contentType: 'text/plain' },
       { path: '/api/configs', contentType: 'application/json' },
       { path: '/api/yaml/config', contentType: 'application/json' },
       { path: '/api/yaml/frontend', contentType: 'application/json' },

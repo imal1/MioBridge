@@ -34,7 +34,8 @@ export async function requestExternalHop(url: URL, address: string, signal: Abor
     connect: (options, callback) => connect({ ...options, hostname: address }, callback),
   });
   try {
-    const headers: Record<string, string> = { 'accept-encoding': 'identity' };
+    // Subscription servers use the client identifier to select their protocol set and output format.
+    const headers: Record<string, string> = { 'accept-encoding': 'identity', 'user-agent': 'clash.meta (MioBridge)' };
     if (url.username || url.password) headers.authorization = 'Basic ' + Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64');
     const response = await client.request({ path: url.pathname + url.search, method: 'GET', headers, signal });
     // Early exits destroy the socket before consuming the body. Its stream can emit a late error.

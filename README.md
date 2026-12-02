@@ -8,7 +8,7 @@ Dashboard APIs require an administrator session or Bearer token (`miobridge auth
 
 > A distributed subscription converter and control plane powered by mihomo.
 > MioBridge aggregates sing-box, Xray, and V2Ray node sources into
-> Clash-compatible outputs with a SPA dashboard, remote Agent support,
+> one Clash/mihomo subscription with a SPA dashboard, remote Agent support,
 > and a single-binary Linux CLI.
 
 ## Install
@@ -91,9 +91,7 @@ bun run --cwd agent test
 | `/api/status` | service status |
 | `POST /api/update` | authenticated subscription refresh; GET returns 405 |
 | `/api/convert` | convert supplied subscription content |
-| `/subscription.txt` | base64 subscription output |
-| `/clash.yaml` | Clash YAML output |
-| `/raw.txt` | raw node list output |
+| `/clash.yaml` | Clash/mihomo subscription |
 
 ## Project Layout
 
@@ -172,16 +170,15 @@ config; health means its configuration files were readable and its sources
 could be extracted. The dashboard reports these states, configuration paths,
 errors, and proxy counts independently for every supported kernel.
 
-During aggregation, raw URLs keep their original names. Names used for the
-Clash subscription are prefixed with the child node's `location`. If multiple
-sources still produce the same name, MioBridge appends the source URL in
-brackets so every generated proxy name remains unique.
+By default, the Clash subscription prefixes managed proxy names with the child
+node's `location`. If names collide, MioBridge appends a numeric suffix and
+uses the final names in the local template's policy groups.
 
 ### External subscription sources
 
-Open **管理 → 外部订阅源** (Manage → External sources), add an upstream HTTP(S) URL, then generate the subscription. MioBridge accepts plain node links, Base64 subscriptions and the `proxies` list in Clash YAML. Both manual and scheduled generation collect enabled sources. The source list shows the last successful refresh, node count and whether generation reused cached nodes.
+Open **管理 → 外部订阅源** (Manage → External sources), add an upstream HTTP(S) URL, then click **更新订阅** (Update subscription) on that page or on the Subscription home page. MioBridge accepts plain node links, Base64 subscriptions and the `proxies` list in Clash YAML. Both manual and scheduled generation collect enabled sources. The source list shows the last successful refresh, node count and whether generation reused cached nodes.
 
-On **订阅** (Subscription), choose the format your client needs and copy the MioBridge URL. After disabling or deleting an upstream, generate again to remove nodes unique to that source from the published files.
+On **订阅** (Subscription), copy the `/clash.yaml` URL into your Clash/mihomo client. If your client used `/raw.txt` or `/subscription.txt` before the upgrade, replace that URL with the one shown here. After disabling or deleting an upstream, generate again to remove nodes unique to that source from `clash.yaml`.
 
 ### Subscription endpoint: domain, SNI, and certificate verification
 
@@ -190,8 +187,7 @@ skip-verification parameters. After installing a real domain certificate on the
 kernel, open **Overview → 订阅出口** in the node detail and set the node's
 connection domain, TLS SNI, certificate verification policy, and subscription
 display name. The settings are stored in the main node's
-`~/.config/miobridge/nodes.yaml` and applied to `raw.txt`, `subscription.txt`,
-and `clash.yaml` on every subscription update, so neither an update nor a
+`~/.config/miobridge/nodes.yaml` and applied to `clash.yaml` on every subscription update, so neither an update nor a
 dashboard restart restores the old values. Nothing on the child node, in the
 233boy scripts, or in generated artifacts needs to be edited.
 
@@ -226,7 +222,7 @@ Agent management address, which it never changes.
 miobridge nodes proxy ht --server ht.example.com --sni ht.example.com \
   --cert-verify strict --protocols trojan,hysteria2 --name HT
 miobridge nodes proxy ht --json     # show the current settings
-miobridge update --json             # regenerate the subscription artifacts
+miobridge update --json             # regenerate clash.yaml
 ```
 
 ## Operations

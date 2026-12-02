@@ -112,24 +112,22 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
     ]));
   });
 
-  test('总览准确呈现就绪度、节点计数和三项正式订阅文件', async ({ page }) => {
+  test('总览准确呈现就绪度、节点计数和Clash 订阅文件', async ({ page }) => {
     await page.goto('/manage/status');
     const main = page.locator('#main-content');
 
     await expect(main.getByText('1 台服务器待部署', { exact: true })).toBeVisible();
     await expect(main.getByText('1/1 可用', { exact: true })).toBeVisible();
     await expect(main.getByText('v1.19.0-e2e', { exact: true })).toBeVisible();
-    await expect(main.getByText('三个输出订阅文件均可用', { exact: true })).toBeVisible();
+    await expect(main.getByText('Clash 订阅文件可用', { exact: true })).toBeVisible();
     await expect(main.getByText('服务器在线').locator('..')).toContainText('1/2');
 
     const artifacts = page.getByRole('table');
-    for (const name of ['raw.txt', 'subscription.txt', 'clash.yaml']) {
-      const row = artifacts.getByRole('row').filter({ hasText: name });
-      await expect(row).toBeVisible();
-      // 订阅文件状态显示新鲜度而不是笼统的“可用”，缺失/无效必须缺席。
-      await expect(row.getByText('无效/缺失', { exact: true })).toHaveCount(0);
-      await expect(row.getByRole('link', { name: '下载' })).toBeVisible();
-    }
+    const row = artifacts.locator('tbody tr');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('/clash.yaml');
+    await expect(row).toContainText('新鲜');
+    await expect(row.getByRole('link', { name: '下载' })).toBeVisible();
   });
 
   test('总览页头导航只做上下文跳转，不产生写请求', async ({ page, snapshot }) => {

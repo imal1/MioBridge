@@ -163,25 +163,17 @@ test('E20 · 完整串行 SOP：节点 → Agent → 内核 → 订阅 → 订�
     return started.data.jobId;
   });
 
-  await test.step('5. 校验并分发三个正式订阅文件', async () => {
+  await test.step('5. 校验并分发 Clash 订阅', async () => {
     const artifacts = await envelope<{ artifacts: Array<{ name: string; exists: boolean; valid: boolean }> }>(
       await request.post('/api/artifacts/validate', { data: {} }),
     );
-    expect(artifacts.data.artifacts).toHaveLength(3);
-    expect(artifacts.data.artifacts.every(item => item.exists && item.valid)).toBeTruthy();
-
-    for (const [path, contentType] of [
-      ['/raw.txt', 'text/plain'],
-      ['/subscription.txt', 'text/plain'],
-      ['/clash.yaml', 'text/yaml'],
-    ] as const) {
-      const response = await request.get(path);
-      expect(response.ok(), path).toBeTruthy();
-      expect(response.headers()['content-type']).toContain(contentType);
-      expect((await response.text()).length).toBeGreaterThan(0);
-    }
+    expect(artifacts.data.artifacts).toMatchObject([{ name: 'clash.yaml', exists: true, valid: true }]);
+    const response = await request.get('/clash.yaml');
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['content-type']).toContain('text/yaml');
+    expect(await response.text()).toMatch(/^proxies:/m);
     await page.goto('/manage/status');
-    await expect(page.getByText('三个输出订阅文件均可用', { exact: true })).toBeVisible();
+    await expect(page.getByText('Clash 订阅文件可用', { exact: true })).toBeVisible();
   });
 
   await test.step('6. 保存订阅策略并验证持久化回读', async () => {

@@ -45,7 +45,10 @@ export interface FullConfig {
   protocols?: { sing_box_configs?: string[] };
   binaries?: { mihomo_path?: string; sing_box_path?: string; xray_path?: string; v2ray_path?: string };
   directories?: { data_dir?: string; log_dir?: string; backup_dir?: string };
-  subscription?: SubscriptionPolicyConfig & { clash_filename?: string };
+  subscription?: SubscriptionPolicyConfig & {
+    /** Accepted in older YAML configs. Runtime publication always uses clash.yaml. */
+    clash_filename?: string;
+  };
   deployment?: DeploymentPolicyConfig;
   notifications?: { webhook?: NotificationWebhookConfig };
   logs?: { level?: string; task_retention_days?: number };

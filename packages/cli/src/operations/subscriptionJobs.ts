@@ -65,7 +65,7 @@ export interface SubscriptionPolicy {
 }
 
 export interface ArtifactState {
-  readonly name: 'raw.txt' | 'subscription.txt' | 'clash.yaml';
+  readonly name: 'clash.yaml';
   readonly exists: boolean;
   readonly valid: boolean;
   readonly size: number;
@@ -255,7 +255,7 @@ export class SubscriptionJobService {
 
   async artifacts(): Promise<ArtifactState[]> {
     const policy = await this.policy();
-    return Promise.all((['raw.txt', 'subscription.txt', 'clash.yaml'] as const).map(name => this.artifact(name, policy)));
+    return [await this.artifact('clash.yaml', policy)];
   }
 
   async preview(name: string): Promise<{ name: string; content: string; truncated: boolean; limit: number }> {
@@ -297,15 +297,17 @@ export class SubscriptionJobService {
         },
       });
       this.#snapshots.delete(jobId);
-      const artifacts = await this.artifacts();
-      const failed = artifacts.filter(artifact => !artifact.valid);
+      if (!result.success || !result.clashGenerated) throw new Error(result.errors?.join('；') || result.message);
+      const policy = await this.policy();
+      const clash = await this.artifact('clash.yaml', policy);
+      if (!clash.valid) throw new Error(clash.validationError ?? 'Clash 文件无效');
       await this.patch(jobId, { status: 'running', step: 'backup', progress: 97, message: '保存订阅备份并清理保留范围' });
-      await this.cleanupBackups((await this.policy()).backupRetention);
-      const allWarnings = [...new Set([...initial.warnings, ...(result.warnings ?? []), ...failed.map(item => `${item.name}: ${item.validationError ?? '无效'}`)])];
-      const status: SubscriptionJobStatus = failed.length === 0 && allWarnings.length === 0 && !(result.errors?.length) ? 'succeeded' : 'partial';
+      await this.cleanupBackups(policy.backupRetention);
+      const allWarnings = [...new Set([...initial.warnings, ...(result.warnings ?? [])])];
+      const status: SubscriptionJobStatus = allWarnings.length === 0 && !(result.errors?.length) ? 'succeeded' : 'partial';
       await this.patch(jobId, {
         status, step: 'done', progress: 100,
-        message: status === 'succeeded' ? '订阅生成完成' : '订阅部分生成成功',
+        message: status === 'succeeded' ? '订阅生成完成' : 'Clash 订阅已生成，部分来源有警告',
         ...(result.externalSources ? { externalSources: result.externalSources } : {}),
         clashGenerated: result.clashGenerated, nodesGenerated: result.nodesCount, ...(result.diff ? { diff: result.diff } : {}),
         warnings: allWarnings,
@@ -319,7 +321,7 @@ export class SubscriptionJobService {
         return;
       }
       const failed = await this.patch(jobId, {
-        status: 'failed', step: 'done', progress: 100, message: '订阅生成失败',
+        status: 'failed', step: 'done', progress: 100, message: '订阅生成失败', clashGenerated: false,
         errors: [error instanceof Error ? error.message : String(error)], finishedAt: this.now().toISOString(),
       });
       void this.composition.core.notifications.send('subscription.failed', '订阅生成失败，请查看任务日志').catch(() => undefined);
@@ -328,11 +330,11 @@ export class SubscriptionJobService {
   }
 
   private async artifact(name: ArtifactState['name'], policy: SubscriptionPolicy): Promise<ArtifactState> {
-    const path = join(this.composition.paths.dataDir, name);
+    const path = join(this.composition.core.config.getConfig().staticDir, name);
     try {
       const details = await stat(path);
       const content = (await this.composition.core.artifacts.getFileContent(name)).toString('utf8');
-      const error = validateContent(name, content);
+      const error = validateContent(content);
       const ageSeconds = Math.max(0, Math.floor((this.now().getTime() - details.mtimeMs) / 1000));
       const threshold = policy.freshnessHours * 3600;
       return {
@@ -402,8 +404,9 @@ export class SubscriptionJobService {
 
   private async cleanupBackups(retention: number): Promise<void> {
     try {
-      const files = (await readdir(this.composition.paths.backupDir)).filter(file => /^subscription_.*\.txt$/.test(file)).sort().reverse();
-      await Promise.all(files.slice(retention).map(file => rm(join(this.composition.paths.backupDir, file), { force: true })));
+      const { backupDir } = this.composition.core.config.getConfig();
+      const files = (await readdir(backupDir)).filter(file => /^clash_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.yaml$/.test(file)).sort().reverse();
+      await Promise.all(files.slice(retention).map(file => rm(join(backupDir, file), { force: true })));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
@@ -474,22 +477,11 @@ function validatePolicy(value: unknown): SubscriptionPolicy {
 }
 
 function artifactName(value: string): ArtifactState['name'] {
-  if (value === 'raw.txt' || value === 'subscription.txt' || value === 'clash.yaml') return value;
+  if (value === 'clash.yaml') return value;
   throw new Error(`不支持的产物: ${value}`);
 }
 
-function validateContent(name: ArtifactState['name'], content: string): string | undefined {
+function validateContent(content: string): string | undefined {
   if (!content.trim()) return '文件为空';
-  if (name === 'raw.txt') return content.split(/\r?\n/).some(line => /^[a-z0-9+.-]+:\/\//i.test(line.trim())) ? undefined : '不包含代理 URL';
-  if (name === 'subscription.txt') {
-    try {
-      const encoded = content.trim();
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 !== 0) return 'Base64 字符或长度无效';
-      const decoded = Buffer.from(encoded, 'base64').toString('utf8');
-      const normalized = Buffer.from(decoded).toString('base64');
-      return normalized.replace(/=+$/, '') === encoded.replace(/=+$/, '') && decoded.trim() ? undefined : 'Base64 内容无效';
-    }
-    catch { return 'Base64 无法解码'; }
-  }
   return /(^|\n)proxies\s*:/m.test(content) ? undefined : 'Clash YAML 不包含 proxies';
 }

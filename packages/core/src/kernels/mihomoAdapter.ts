@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import YAML from 'yaml';
+import { isCurrentDefaultTemplate, isPreviousDefaultTemplate } from '../config/templateVersions.js';
 import type { RuntimePaths } from '../runtime/runtimePaths.js';
 import type { KernelFileSystem, KernelLogger, ProcessRunner } from './ports.js';
 
@@ -12,8 +13,21 @@ export interface MihomoAdapterOptions {
   readonly configuredPath?: string;
   readonly envPath?: string;
 }
-interface ProxyConfig { name: string; type: string; server: string; port: number; [key: string]: unknown }
+export type ClashProxy = { name: string; type: string; [key: string]: unknown };
+interface ProxyConfig extends ClashProxy { server: string; port: number }
+export const MIHOMO_RESERVED_NAMES = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'PASS-RULE', 'COMPATIBLE', 'GLOBAL'] as const;
 const NODE_PLACEHOLDER = '__MIOBRIDGE_NODES__';
+const referenceFields = new Set(['dialer-proxy', 'underlying-proxy']);
+
+export function clashProxyReferences(proxy: Record<string, unknown>) {
+  return Object.entries(proxy).filter(([field, value]) => value !== '' && referenceFields.has(field.toLowerCase().replaceAll('_', '-')));
+}
+
+// Mihomo's certificate verifier decodes a 32-byte hex digest with optional colons.
+export function normalizeCertificateFingerprint(value: string): string | null {
+  const hex = value.replaceAll(':', '').toLowerCase();
+  return /^[0-9a-f]{64}$/.test(hex) ? hex : null;
+}
 
 function normalizedBinary(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -65,14 +79,19 @@ export class MihomoAdapter {
     const document = await this.loadTemplate();
     const groups = document.get('proxy-groups', true);
     if (!YAML.isSeq(groups)) throw new Error('Mihomo 模板 proxy-groups 必须是数组');
-    const reservedNames = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'PASS-RULE', 'COMPATIBLE', 'GLOBAL'];
+    const reservedNames: string[] = [...MIHOMO_RESERVED_NAMES];
     for (const group of groups.toJS(document, { maxAliasCount: 50 })) {
       if (typeof group?.name === 'string') reservedNames.push(group.name);
     }
-    return { reservedNames, convertToClashByContent: (content: string) => this.renderClash(content, document.clone()) };
+    return {
+      reservedNames,
+      convertToClashByContent: (content: string) => this.renderContent(content, document.clone()),
+      convertToClashByProxies: (proxies: ClashProxy[]) => this.renderClash(proxies, document.clone()),
+    };
   }
-  convertToClashByContent(content: string): Promise<string> { return this.renderClash(content); }
-  private async renderClash(content: string, template?: YAML.Document): Promise<string> {
+  convertToClashByProxies(proxies: ClashProxy[]): Promise<string> { return this.renderClash(proxies); }
+  convertToClashByContent(content: string): Promise<string> { return this.renderContent(content); }
+  private async renderContent(content: string, template?: YAML.Document): Promise<string> {
     const lines = content.split('\n').map(line => line.trim()).filter(Boolean);
     const parsed = lines.map(line => ({ line, proxy: MihomoAdapter.parseProxyUri(line) }));
     const rejected = parsed.filter(item => item.proxy === null);
@@ -81,16 +100,26 @@ export class MihomoAdapter {
       throw new Error(`有 ${rejected.length}/${lines.length} 个代理节点无法转换（协议: ${protocols.join(', ')}）`);
     }
     const proxies = parsed.map(item => item.proxy).filter((value): value is ProxyConfig => value !== null);
-    if (proxies.length === 0) throw new Error('未找到有效的代理节点');
+    return this.renderClash(proxies, template);
+  }
+  private async renderClash(input: ClashProxy[], template?: YAML.Document): Promise<string> {
+    if (input.length === 0) throw new Error('未找到有效的代理节点');
     // 不同代理可能共用同一显示名（如同机多端口、ps 相同的 vmess），而 mihomo 把重名当非法配置直接拒绝；
     // 为后续重名追加序号，首个保留原名，保证全部节点都能进入产物。
     const used = new Set<string>();
-    for (const proxy of proxies) {
+    const nextSuffix = new Map<string, number>();
+    const referenced = new Set(input.flatMap(proxy => clashProxyReferences(proxy).map(([, value]) => value)));
+    const proxies = input.map(proxy => {
       let name = proxy.name;
-      for (let i = 2; used.has(name); i += 1) name = `${proxy.name} ${i}`;
-      proxy.name = name;
+      if (used.has(name)) {
+        if (referenced.has(name)) throw new Error('代理引用指向了重名节点');
+        let suffix = nextSuffix.get(proxy.name) ?? 2;
+        do { name = `${proxy.name} ${suffix++}`; } while (used.has(name) || referenced.has(name));
+        nextSuffix.set(proxy.name, suffix);
+      }
       used.add(name);
-    }
+      return name === proxy.name ? proxy : { ...proxy, name };
+    });
     const names = proxies.map(proxy => proxy.name);
     const document = template ?? await this.loadTemplate();
     document.set('proxies', proxies);
@@ -106,7 +135,14 @@ export class MihomoAdapter {
     if (!await this.options.fs.exists(path)) {
       throw new Error(`Mihomo YAML 模板不存在: ${path}；请重新安装 MioBridge 或创建该文件`);
     }
-    const source = await this.options.fs.readFile(path);
+    let source = await this.options.fs.readFile(path);
+    if (path !== userTemplate && isPreviousDefaultTemplate(source)) {
+      const staged = `${path}.new`;
+      if (await this.options.fs.exists(staged)) {
+        const candidate = await this.options.fs.readFile(staged).catch(() => undefined);
+        if (candidate !== undefined && isCurrentDefaultTemplate(candidate)) source = candidate;
+      }
+    }
     const document = YAML.parseDocument(source, { prettyErrors: true, uniqueKeys: true });
     if (document.errors.length > 0) throw new Error(`Mihomo 模板 YAML 无效: ${document.errors[0]?.message}`);
     const value = document.toJS({ maxAliasCount: 50 }) as unknown;
@@ -189,9 +225,18 @@ export class MihomoAdapter {
       if (url.searchParams.has('udp')) proxy.udp = ['1', 'true'].includes(url.searchParams.get('udp')!);
       const fingerprint = url.searchParams.get('fp');
       if (fingerprint && (type === 'trojan' || type === 'vless')) proxy['client-fingerprint'] = fingerprint;
-      const sni = url.searchParams.get('sni'); if (sni) proxy[type === 'vless' ? 'servername' : 'sni'] = sni;
+      const sni = url.searchParams.get('sni') ?? (type === 'vless' ? url.searchParams.get('servername') : null);
+      if (sni) proxy[type === 'vless' ? 'servername' : 'sni'] = sni;
       const alpn = url.searchParams.get('alpn'); if (alpn) proxy.alpn = alpn.split(',').filter(Boolean);
       if (type === 'hysteria2') {
+        if (url.searchParams.has('mport')) proxy.ports = url.searchParams.get('mport');
+        const pins = url.searchParams.getAll('pinSHA256');
+        if (pins.length) {
+          // Hysteria share links also permit hyphen-separated certificate bytes.
+          const pin = normalizeCertificateFingerprint(pins[0]!.replaceAll('-', ''));
+          if (pins.length !== 1 || !pin) return null;
+          proxy.fingerprint = pin;
+        }
         const obfs = url.searchParams.get('obfs'); if (obfs) proxy.obfs = obfs;
         const obfsPassword = url.searchParams.get('obfs-password') || url.searchParams.get('obfs_password'); if (obfsPassword) proxy['obfs-password'] = obfsPassword;
         const up = url.searchParams.get('up') || url.searchParams.get('upmbps'); if (up) proxy.up = up;

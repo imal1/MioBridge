@@ -33,6 +33,8 @@ describe('headless CLI composition', () => {
     const baseDir = join(sandbox, 'runtime');
     await mkdir(cwd);
     await writeFile(join(cwd, '.keep'), 'unchanged');
+    await mkdir(baseDir);
+    await writeFile(join(baseDir, 'config.yaml'), stringify({ app: { port: 4321 }, subscription: { clash_filename: 'legacy.yaml' } }));
     const composition = createNodeCore({
       env: { MIOBRIDGE_CONFIG_DIR: baseDir, PATH: '' },
       metadata: { version: 'test' },
@@ -49,12 +51,15 @@ describe('headless CLI composition', () => {
     const previous = process.cwd();
     process.chdir(cwd);
     try {
+      await mkdir(baseDir, { recursive: true });
+      expect(composition.core.validateConfig().valid).toBe(true);
       await composition.core.updateSubscription();
+      expect(await readdir(composition.paths.dataDir)).toEqual(['clash.yaml']);
       const status = await composition.core.getStatus();
-      expect(status).toMatchObject({ subscriptionExists: true, rawExists: true, clashExists: true, nodesCount: 1 });
+      expect(status).toMatchObject({ clashExists: true, nodesCount: 1 });
       expect(composition.paths.baseDir).toBe(baseDir);
       expect(await readdir(cwd)).toEqual(['.keep']);
-      expect((await readdir(baseDir)).sort()).toEqual(['artifact-state', 'backup', 'log', 'www']);
+      expect((await readdir(baseDir)).sort()).toEqual(['artifact-state', 'backup', 'config.yaml', 'log', 'www']);
     } finally {
       process.chdir(previous);
       await rm(sandbox, { recursive: true, force: true });
@@ -70,7 +75,7 @@ describe('headless CLI composition', () => {
     const result = await runCompiled(['status', '--json'], cwd, baseDir);
     expect(result.code).toBe(0);
     expect(result.stderr).toBe('');
-    expect(JSON.parse(result.stdout)).toMatchObject({ version: CLI_VERSION, subscriptionExists: false });
+    expect(JSON.parse(result.stdout)).toMatchObject({ version: CLI_VERSION, clashExists: false });
     expect(await readdir(cwd)).toEqual(['.keep']);
     await rm(sandbox, { recursive: true, force: true });
   });

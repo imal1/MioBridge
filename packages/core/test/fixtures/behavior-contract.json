@@ -13,17 +13,15 @@
     ]
   },
   "artifacts": {
-    "raw": "vless://id@local.example:443#local\ntrojan://secret@remote.example:443#remote",
-    "subscriptionDecoded": "vless://id@local.example:443#local\ntrojan://secret@remote.example:443#remote",
-    "clash": "proxies:\n  - name: usable\n"
+    "clash": "proxies:\n  - name: 香港 node\n    type: vless\n    server: a.example\n    port: 443\n    uuid: id-a\n    network: tcp\n    tls: false\n    skip-cert-verify: false\n  - name: 香港 node 2\n    type: vless\n    server: b.example\n    port: 443\n    uuid: id-b\n    network: tcp\n    tls: false\n    skip-cert-verify: false\n"
   },
   "failureContracts": {
     "partial": { "success": true, "clashGenerated": true, "preserveUsableSources": true, "returnsWarnings": true },
-    "converterUnavailable": { "success": true, "clashGenerated": false, "rawWrittenFirst": true, "subscriptionWrittenFirst": true },
+    "conversionFailure": { "rejects": true, "replacementAllowed": false },
     "total": { "rejects": true, "replacementAllowed": false, "message": "没有找到有效的代理URL" }
   },
   "status": {
-    "fields": ["subscriptionExists", "clashExists", "rawExists", "nodesCount", "mihomoAvailable", "mihomoVersion"],
+    "fields": ["clashExists", "nodesCount", "mihomoAvailable", "mihomoVersion"],
     "offlineNode": { "status": "offline", "proxyCount": 0, "sources": [] }
   },
   "hmacErrors": ["missing signature", "invalid signature", "expired timestamp", "invalid response", "timeout"]

@@ -43,11 +43,11 @@ describe('SubscriptionJobService', () => {
     const job = await terminal(service, jobId);
     expect(job).toMatchObject({ status: 'succeeded', step: 'done', progress: 100, nodesGenerated: 1, actorRole: 'admin' });
     expect((await service.events(jobId)).map(event => event.step)).toEqual(expect.arrayContaining(['collect', 'convert', 'validate', 'publish', 'backup', 'done']));
-    expect(await service.artifacts()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: 'raw.txt', valid: true }),
-      expect.objectContaining({ name: 'subscription.txt', valid: true }),
-      expect.objectContaining({ name: 'clash.yaml', valid: true }),
-    ]));
+    expect(await service.artifacts()).toEqual([expect.objectContaining({ name: 'clash.yaml', valid: true })]);
+    for (const name of ['raw.txt', 'subscription.txt']) {
+      await expect(service.preview(name)).rejects.toThrow('不支持的产物');
+      await expect(service.validateArtifact(name)).rejects.toThrow('不支持的产物');
+    }
     const restored = new SubscriptionJobService(composition);
     expect(await restored.get(jobId)).toMatchObject({ status: 'succeeded', clashGenerated: true });
   });
@@ -58,10 +58,13 @@ describe('SubscriptionJobService', () => {
     expect(partial).toMatchObject({ status: 'partial', clashGenerated: true });
     expect(partial.warnings.join(' ')).toContain('节点');
 
+    const published = await service.preview('clash.yaml');
     vi.spyOn(composition.mihomo, 'convertToClashByContent').mockRejectedValueOnce(new Error('conversion failed'));
     const failedClash = await terminal(service, (await service.start()).jobId);
-    expect(failedClash).toMatchObject({ status: 'partial', clashGenerated: false });
+    expect(failedClash).toMatchObject({ status: 'failed', clashGenerated: false, errors: ['conversion failed'] });
+    expect(await service.preview('clash.yaml')).toEqual(published);
     expect(await service.validateArtifact('clash.yaml')).toMatchObject([{ valid: true }]);
+    await vi.waitFor(async () => expect(await composition.core.state.get(`subscription-retries/${failedClash.id}.json`)).not.toBeNull());
   });
 
   it('persists one rejected manual start with safe source details and replays the rejection after restart', async () => {

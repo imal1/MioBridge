@@ -21,8 +21,6 @@ export interface MetricsSnapshot {
   readonly proxies: number;
   readonly mihomoAvailable: boolean;
   readonly artifacts: {
-    readonly raw: ArtifactMetric;
-    readonly subscription: ArtifactMetric;
     readonly clash: ArtifactMetric;
   };
   readonly lastGeneration?: {
@@ -48,8 +46,6 @@ export class MetricsService {
     ]);
     const now = this.now();
     const age = (date?: string) => date ? Math.max(0, Math.floor((now.getTime() - Date.parse(date)) / 1000)) : undefined;
-    const rawAge = age(status.rawLastUpdated);
-    const subscriptionAge = age(status.subscriptionLastUpdated);
     const clashAge = age(status.clashLastUpdated);
     const generation = parseGeneration(last);
     return {
@@ -58,16 +54,6 @@ export class MetricsService {
       sources: cluster.sources, proxies: status.nodesCount ?? 0,
       mihomoAvailable: status.mihomoAvailable,
       artifacts: {
-        raw: {
-          exists: status.rawExists,
-          ...(rawAge !== undefined ? { ageSeconds: rawAge } : {}),
-          ...(status.rawSize !== undefined ? { size: status.rawSize } : {}),
-        },
-        subscription: {
-          exists: status.subscriptionExists,
-          ...(subscriptionAge !== undefined ? { ageSeconds: subscriptionAge } : {}),
-          ...(status.subscriptionSize !== undefined ? { size: status.subscriptionSize } : {}),
-        },
         clash: {
           exists: status.clashExists,
           ...(clashAge !== undefined ? { ageSeconds: clashAge } : {}),

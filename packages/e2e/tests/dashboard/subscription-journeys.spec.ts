@@ -9,42 +9,28 @@ async function openManagement(page: Page) {
   await expect(page).toHaveURL(/\/manage$/);
 }
 
-test('订阅首页可直接复制三种格式，操作始终在视口宽度内', async ({ page, context, baseURL }) => {
+test('订阅首页可直接复制 Clash 地址，操作始终在视口宽度内', async ({ page, context, baseURL }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   const address = page.getByRole('region', { name: '订阅地址' });
   const copy = address.getByRole('button', { name: '复制订阅地址', exact: true });
-  await expect(address.getByRole('button', { name: 'Clash / mihomo' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(address.getByText('Clash / mihomo', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '订阅可用' })).toBeInViewport();
   await expect(page.locator('time[datetime]')).toBeInViewport();
   await expect(copy).toBeInViewport({ ratio: 1 });
 
-  const formats = [
-    ['Clash / mihomo', 'clash.yaml'],
-    ['通用 Base64', 'subscription.txt'],
-    ['原始链接', 'raw.txt'],
-  ] as const;
-  for (const [format, file] of formats) {
-    await address.getByRole('button', { name: format, exact: true }).click();
-    const expected = new URL(file, baseURL).href;
-    await expect(address.getByRole('textbox', { name: '订阅地址' })).toHaveValue(expected);
-    const actions = [
-      copy,
-      address.getByRole('button', { name: '二维码' }),
-      address.getByRole('button', { name: '预览' }),
-      address.getByRole('link', { name: '下载' }),
-    ];
-    for (const action of actions) {
-      await expect(action).toBeVisible();
-      const withinWidth = await action.evaluate(element => {
-        const { left, right } = element.getBoundingClientRect();
-        return left >= 0 && right <= document.documentElement.clientWidth;
-      });
-      expect(withinWidth, `${format} ${await action.innerText()} 在视口宽度内`).toBe(true);
-    }
-    await copy.click();
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+  const expected = new URL('/clash.yaml', baseURL).href;
+  await expect(address.getByRole('textbox', { name: '订阅地址' })).toHaveValue(expected);
+  for (const action of [copy, address.getByRole('button', { name: '二维码' }), address.getByRole('button', { name: '预览' }), address.getByRole('link', { name: '下载' })]) {
+    await expect(action).toBeVisible();
+    const withinWidth = await action.evaluate(element => {
+      const { left, right } = element.getBoundingClientRect();
+      return left >= 0 && right <= document.documentElement.clientWidth;
+    });
+    expect(withinWidth).toBe(true);
   }
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
 });
 
 test('生成失败后仍可复制旧订阅并查看该任务日志', async ({ page, control, snapshot }) => {
@@ -59,19 +45,13 @@ test('生成失败后仍可复制旧订阅并查看该任务日志', async ({ pa
   await expect(page.locator('figure pre')).toContainText('FIXTURE_FAILURE');
 });
 
-test('仅 Clash 更新失败时可切换到新产物，并查看脱敏后的转换原因', async ({ page, control }) => {
+test('历史部分成功任务保留上次 Clash 配置，并显示脱敏后的失败原因', async ({ page, control }) => {
   await control({ subscriptionJobStatus: 'partial', clashGenerationFailed: true, artifactStale: 'clash.yaml' });
   await page.goto('/');
   const reason = page.getByRole('link', { name: '查看原因' });
   await expect(page.getByText('上次更新失败，旧订阅仍可用。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeEnabled();
   await expect(page.locator('time[datetime]')).toHaveAttribute('datetime', '2026-01-01T00:00:00.000Z');
-  for (const format of ['通用 Base64', '原始链接']) {
-    await page.getByRole('button', { name: format, exact: true }).click();
-    await expect(reason).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeEnabled();
-  }
-  await page.getByRole('button', { name: 'Clash / mihomo' }).click();
   await reason.click();
   const log = page.locator('figure pre');
   await expect(log).toContainText('配置验证失败，策略组不存在');
@@ -80,14 +60,40 @@ test('仅 Clash 更新失败时可切换到新产物，并查看脱敏后的转�
   await expect(log).not.toContainText('fixture-token');
 });
 
-test('首次未生成时提供添加来源和生成入口', async ({ page, control }) => {
+test('订阅首页一键生成首份 Clash 配置，并保留任务历史入口', async ({ page, control, snapshot }) => {
   await control({ artifactsMissing: true });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '尚未生成订阅' })).toBeVisible();
+  const submitted = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/subscription-jobs' && response.request().method() === 'POST');
+  await page.getByRole('button', { name: '更新订阅', exact: true }).click();
+  const response = await submitted;
+  expect(response.status()).toBe(202);
+  const { data: { jobId } } = await response.json();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { name: '订阅可用' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '下载' })).toHaveAttribute('href', /\/clash\.yaml\?download=1$/);
+  const state = await snapshot();
+  expect(state.subscriptionJobs).toEqual(expect.arrayContaining([expect.objectContaining({ id: jobId })]));
+  const requests = state.requests.filter(request => request.method === 'POST' && request.path === '/api/subscription-jobs');
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.headers?.['idempotency-key']).toBeTruthy();
+  await page.getByRole('link', { name: '任务历史' }).click();
+  await expect(page).toHaveURL(/\/manage\/jobs$/);
+});
+
+test('首次未生成时保留添加来源入口，并显示更新被拒的原因', async ({ page, control }) => {
+  await control({ artifactsMissing: true, subscriptionReady: false });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '尚未生成订阅' })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeDisabled();
   await expect(page.getByRole('link', { name: '添加外部订阅源' })).toHaveAttribute('href', '/sources');
   await expect(page.getByRole('link', { name: '添加服务器' })).toHaveAttribute('href', '/nodes?intent=add');
-  await expect(page.getByRole('link', { name: '手动生成' })).toHaveAttribute('href', '/manage/jobs');
+  const update = page.getByRole('button', { name: '更新订阅', exact: true });
+  await update.click();
+  await expect(page.getByRole('alert')).toContainText('提交更新失败：没有可读来源');
+  await expect(update).toBeEnabled();
+  await expect(page).toHaveURL(/\/$/);
 });
 
 test('从管理添加外部源，刷新后保留名称与脱敏地址', async ({ page }) => {

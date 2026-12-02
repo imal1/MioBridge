@@ -12,7 +12,7 @@
 # ---------------------------------------------
 app:
   name: miobridge               # 应用名称
-  version: 1.4.1                  # 应用版本
+  version: 2.0.0                  # 应用版本
   port: 3000                      # 仪表盘与 API 端口
   environment: production         # 运行环境: development/production
   timezone: UTC                   # Cron 与下次执行时间使用的 IANA 时区
@@ -43,9 +43,7 @@ binaries: {}
 # 目录结构配置
 # ---------------------------------------------
 directories: {}
-  # 静态文件目录 (网站数据目录)
-  # 默认: $BASE_DIR/www
-  # 存储订阅文件、配置文件等静态资源
+  # 订阅数据目录，默认 $BASE_DIR/www。通过 Dashboard 的 /clash.yaml 分发订阅。
   # data_dir: /var/lib/miobridge/www
   
   # 日志文件目录

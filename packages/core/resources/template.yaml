@@ -71,6 +71,13 @@ proxy-groups:
       - 🔯 故障转移
       - 🚀 节点选择
       - __MIOBRIDGE_NODES__
+  - name: 🔎 Google / Gemini
+    type: select
+    proxies:
+      - ♻️ 自动选择
+      - 🔯 故障转移
+      - 🚀 节点选择
+      - __MIOBRIDGE_NODES__
   - name: ♻️ 自动选择
     type: url-test
     proxies:
@@ -118,10 +125,60 @@ rules:
   - IP-CIDR6,fc00::/7,DIRECT,no-resolve
   - IP-CIDR6,fe80::/10,DIRECT,no-resolve
 
-  # 2. 广告优先拦截，避免被后面的国内域名直连规则放行。
+  # 2. 广告优先拦截，内网域名直连。
   - GEOSITE,category-ads-all,REJECT
+  - GEOSITE,private,DIRECT
 
-  # 3. AI 服务必须早于国内 geosite/GEOIP。
+  # 3. Gemini 专用端点和普通 Google 域名先于通用 AI 和国内直连规则。
+  # Gemini 网页、移动端及 Workspace 侧栏。
+  - DOMAIN-SUFFIX,gemini.google,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,gemini.google.com,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,gemini.gstatic.com,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,bard.google.com,🔎 Google / Gemini
+  - DOMAIN,geminiweb-pa.clients.google.com,🔎 Google / Gemini
+  - DOMAIN,geminiweb-pa.clients6.google.com,🔎 Google / Gemini
+  - DOMAIN,geller-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,proactivebackend-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,robinfrontend-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,appsgenaiserver-pa.clients.google.com,🔎 Google / Gemini
+  - DOMAIN,appsgenaiserver-pa.clients6.google.com,🔎 Google / Gemini
+  - DOMAIN,appsgenaiserver-pa.googleapis.com,🔎 Google / Gemini
+  # AI Studio、旧版 MakerSuite 及 Gemini API。
+  - DOMAIN-SUFFIX,ai.studio,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,aistudio.google.com,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,makersuite.google.com,🔎 Google / Gemini
+  - DOMAIN,ai.google.dev,🔎 Google / Gemini
+  - DOMAIN,alkalicore-pa.clients6.google.com,🔎 Google / Gemini
+  - DOMAIN,alkalimakersuite-pa.clients6.google.com,🔎 Google / Gemini
+  - DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com,🔎 Google / Gemini
+  - DOMAIN,generativelanguage.googleapis.com,🔎 Google / Gemini
+  # Gemini CLI / Code Assist 和 Android Studio 的专用接口。
+  - DOMAIN,cloudaicompanion.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,cloudcode-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,daily-cloudcode-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,aicode.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,aida.googleapis.com,🔎 Google / Gemini
+  # Vertex AI 全球和区域端点，共用于 Gemini 和其他 Vertex AI 模型。
+  - DOMAIN,aiplatform.googleapis.com,🔎 Google / Gemini
+  - DOMAIN-REGEX,^[a-z0-9-]+-aiplatform\.googleapis\.com$,🔎 Google / Gemini
+  # NotebookLM 网页和后端。
+  - DOMAIN-SUFFIX,notebooklm.google,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,notebooklm.google.com,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,notebook.google,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,notebook.google.com,🔎 Google / Gemini
+  - DOMAIN,notebooklm.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,notebooklm-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,labstailwind.pa.googleapis.com,🔎 Google / Gemini
+  # Antigravity 入口、专用 API、功能配置和 CLI 更新清单。
+  - DOMAIN-SUFFIX,antigravity.google,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,antigravity.google.com,🔎 Google / Gemini
+  - DOMAIN-SUFFIX,antigravity-unleash.goog,🔎 Google / Gemini
+  - DOMAIN,antigravity-pa.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,antigravity.googleapis.com,🔎 Google / Gemini
+  - DOMAIN,antigravity-cli-auto-updater-974169037036.us-central1.run.app,🔎 Google / Gemini
+  - GEOSITE,google,🔎 Google / Gemini
+
+  # 其他 AI 服务必须早于国内 geosite/GEOIP。
   # 嗅探恢复出的 Claude 域名即使原始 IPv6 属于 CN，也会先进入 AI 策略组。
   - DOMAIN-SUFFIX,anthropic.com,🤖 AI 服务
   - DOMAIN-SUFFIX,anthropicusercontent.com,🤖 AI 服务
@@ -132,52 +189,6 @@ rules:
   - DOMAIN-SUFFIX,chatgpt.com,🤖 AI 服务
   - DOMAIN-SUFFIX,oaistatic.com,🤖 AI 服务
   - DOMAIN-SUFFIX,oaiusercontent.com,🤖 AI 服务
-  # Gemini 网页、移动端及 Workspace 侧栏。
-  - DOMAIN-SUFFIX,gemini.google,🤖 AI 服务
-  - DOMAIN-SUFFIX,gemini.google.com,🤖 AI 服务
-  - DOMAIN-SUFFIX,gemini.gstatic.com,🤖 AI 服务
-  - DOMAIN-SUFFIX,bard.google.com,🤖 AI 服务
-  - DOMAIN,geminiweb-pa.clients.google.com,🤖 AI 服务
-  - DOMAIN,geminiweb-pa.clients6.google.com,🤖 AI 服务
-  - DOMAIN,geller-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,proactivebackend-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,robinfrontend-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,appsgenaiserver-pa.clients.google.com,🤖 AI 服务
-  - DOMAIN,appsgenaiserver-pa.clients6.google.com,🤖 AI 服务
-  - DOMAIN,appsgenaiserver-pa.googleapis.com,🤖 AI 服务
-  # AI Studio、旧版 MakerSuite 及 Gemini API。
-  - DOMAIN-SUFFIX,ai.studio,🤖 AI 服务
-  - DOMAIN-SUFFIX,aistudio.google.com,🤖 AI 服务
-  - DOMAIN-SUFFIX,makersuite.google.com,🤖 AI 服务
-  - DOMAIN,ai.google.dev,🤖 AI 服务
-  - DOMAIN,alkalicore-pa.clients6.google.com,🤖 AI 服务
-  - DOMAIN,alkalimakersuite-pa.clients6.google.com,🤖 AI 服务
-  - DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com,🤖 AI 服务
-  - DOMAIN,generativelanguage.googleapis.com,🤖 AI 服务
-  # Gemini CLI / Code Assist 和 Android Studio 的专用接口。
-  - DOMAIN,cloudaicompanion.googleapis.com,🤖 AI 服务
-  - DOMAIN,cloudcode-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,daily-cloudcode-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,aicode.googleapis.com,🤖 AI 服务
-  - DOMAIN,aida.googleapis.com,🤖 AI 服务
-  # Vertex AI 全球和区域端点，共用于 Gemini 和其他 Vertex AI 模型。
-  - DOMAIN,aiplatform.googleapis.com,🤖 AI 服务
-  - DOMAIN-REGEX,^[a-z0-9-]+-aiplatform\.googleapis\.com$,🤖 AI 服务
-  # NotebookLM 网页和后端。
-  - DOMAIN-SUFFIX,notebooklm.google,🤖 AI 服务
-  - DOMAIN-SUFFIX,notebooklm.google.com,🤖 AI 服务
-  - DOMAIN-SUFFIX,notebook.google,🤖 AI 服务
-  - DOMAIN-SUFFIX,notebook.google.com,🤖 AI 服务
-  - DOMAIN,notebooklm.googleapis.com,🤖 AI 服务
-  - DOMAIN,notebooklm-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,labstailwind.pa.googleapis.com,🤖 AI 服务
-  # Antigravity 入口、专用 API、功能配置和 CLI 更新清单。
-  - DOMAIN-SUFFIX,antigravity.google,🤖 AI 服务
-  - DOMAIN-SUFFIX,antigravity.google.com,🤖 AI 服务
-  - DOMAIN-SUFFIX,antigravity-unleash.goog,🤖 AI 服务
-  - DOMAIN,antigravity-pa.googleapis.com,🤖 AI 服务
-  - DOMAIN,antigravity.googleapis.com,🤖 AI 服务
-  - DOMAIN,antigravity-cli-auto-updater-974169037036.us-central1.run.app,🤖 AI 服务
   # GitHub Copilot 和 Cursor。
   - DOMAIN-SUFFIX,githubcopilot.com,🤖 AI 服务
   - DOMAIN-SUFFIX,cursor.com,🤖 AI 服务
@@ -198,8 +209,7 @@ rules:
   - DOMAIN-SUFFIX,poe.com,🤖 AI 服务
   - GEOSITE,category-ai-!cn,🤖 AI 服务
 
-  # 4. 国内域名优先直连，必须放在 google/github/microsoft/category-dev 等泛分类前。
-  - GEOSITE,private,DIRECT
+  # 4. 其余国内域名优先直连，先于 github/microsoft/category-dev 等泛分类。
   - GEOSITE,microsoft@cn,DIRECT
   - GEOSITE,apple-cn,DIRECT
   - GEOSITE,steam@cn,DIRECT
@@ -207,7 +217,6 @@ rules:
   - GEOSITE,cn,DIRECT
 
   # 5. 明确的海外服务走代理。
-  - GEOSITE,google,🚀 节点选择
   - GEOSITE,cloudflare,🚀 节点选择
   - GEOSITE,github,🚀 节点选择
   - GEOSITE,docker,🚀 节点选择

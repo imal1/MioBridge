@@ -44,7 +44,7 @@ sh install.sh --version 1.0.0 \
 miobridge upgrade
 ```
 
-只有令牌的旧安装升级后运行 `miobridge auth init`。已有 Bearer 客户端和订阅链接可以继续使用。仍有 Nginx Basic Auth 的站点先保留旧认证，验证应用登录、管理接口和 HTTPS，再切换站点配置。[切换与回退步骤](DEPLOYMENT.md#从旧-nginx-basic-auth-升级)
+只有令牌的旧安装升级后运行 `miobridge auth init`。已有 Bearer 客户端和 `/clash.yaml` 订阅链接可以继续使用。使用旧文本订阅的客户端需要重新导入 `miobridge subscription url` 打印的地址。仍有 Nginx Basic Auth 的站点先保留旧认证，验证应用登录、管理接口和 HTTPS，再切换站点配置。[切换与回退步骤](DEPLOYMENT.md#从旧-nginx-basic-auth-升级)
 
 ## 无头命令与保留数据
 
@@ -132,9 +132,7 @@ Dashboard、Bun、mihomo 或任何协议核心。镜像与独立参数模式见
 Release 压缩包已包含仪表盘，由 `install.sh` 安装、`miobridge upgrade`
 更新。
 
-版本化 `provider.json` 声明静态产物目录与 SPA fallback，并保留
-`/api`、`/health`、`/subscription.txt`、`/clash.yaml`、`/raw.txt`。替换静态
-产物不会改变 CLI 命令或运行时数据归属。
+版本化 `provider.json` 声明静态产物目录与 SPA fallback。CLI 处理 `/api`、`/health` 和订阅地址 `/clash.yaml`。即使磁盘上仍有旧文件，`/subscription.txt` 和 `/raw.txt` 也返回 404。
 
 持久 Linux 服务模式：
 
