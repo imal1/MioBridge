@@ -9,7 +9,7 @@ import { createDashboardApp } from '../src/dashboard/server/nodeServer.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
 
-async function fixture(options: { sources?: string[]; remoteErrors?: string[] } = {}) {
+async function fixture(options: { sources?: string[]; remoteErrors?: string[]; now?: () => Date } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'miobridge-subscription-jobs-'));
   roots.push(root);
   const composition = createNodeCore({
@@ -23,7 +23,7 @@ async function fixture(options: { sources?: string[]; remoteErrors?: string[] } 
       convertToClashByContent: async () => 'proxies:\n  - name: source\n',
     },
   });
-  return { root, composition, service: new SubscriptionJobService(composition) };
+  return { root, composition, service: new SubscriptionJobService(composition, options.now) };
 }
 
 async function terminal(service: SubscriptionJobService, jobId: string) {
@@ -135,7 +135,7 @@ describe('SubscriptionJobService', () => {
   });
 
   it('records scheduled preflight failures and exhausts the configured retry after restart', async () => {
-    const { service, composition } = await fixture({ sources: [], remoteErrors: ['node offline'] });
+    const { service, composition } = await fixture({ sources: [], remoteErrors: ['node offline'], now: () => new Date('2026-01-01T00:00:00Z') });
     service.close();
     await service.updatePolicy({ enabled: true, cron: '0 * * * *', retryDelaysMinutes: [1] });
     await composition.core.setConfigValues([{ path: 'app.timezone', value: 'UTC' }]);
