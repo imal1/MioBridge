@@ -7,6 +7,7 @@ type Fields = Record<string, unknown>;
 const invalid = '节点格式无效';
 const unsupported = '节点参数暂不支持';
 const unsupportedProtocol = '节点协议暂不支持';
+const unsupportedSsCipher = '不支持的 Shadowsocks 加密算法';
 const streamFields = 'network ws-opts grpc-opts';
 const tlsFields = 'skip-cert-verify alpn';
 const fields = {
@@ -18,6 +19,34 @@ const fields = {
   tuic: `uuid password sni congestion-controller udp-relay-mode ${tlsFields}`,
 };
 type Protocol = keyof typeof fields;
+
+// Methods registered by Mihomo's sing-shadowsocks2 backend.
+const ssCiphers = new Set([
+  'aes-128-ctr', 'aes-192-ctr', 'aes-256-ctr', 'aes-128-cfb', 'aes-192-cfb', 'aes-256-cfb',
+  'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'aes-128-ccm', 'aes-192-ccm', 'aes-256-ccm',
+  'aes-128-gcm-siv', 'aes-256-gcm-siv', 'lea-128-gcm', 'lea-192-gcm', 'lea-256-gcm',
+  'chacha20', 'xchacha20', 'chacha20-ietf', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
+  'chacha8-ietf-poly1305', 'xchacha8-ietf-poly1305', 'rabbit128-poly1305', 'aegis-128l', 'aegis-256',
+  'aez-384', 'deoxys-ii-256-128', 'rc4-md5', 'ascon128', 'ascon128a', 'none',
+  '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
+  '2022-blake3-aes-128-ccm', '2022-blake3-aes-256-ccm', '2022-blake3-chacha8-poly1305',
+]);
+
+function ssCredentials(proxy: Fields): string {
+  const cipher = required(proxy.cipher);
+  const password = required(proxy.password);
+  if (!ssCiphers.has(cipher)) throw unsupportedSsCipher;
+  if (cipher.startsWith('2022-')) {
+    const keys = password.split(':');
+    const size = cipher.includes('aes-128') ? 16 : 32;
+    if (keys.length > 1 && cipher.includes('chacha')) throw invalid;
+    for (const key of keys) {
+      const decoded = Buffer.from(key, 'base64');
+      if (decoded.length !== size || decoded.toString('base64') !== key) throw invalid;
+    }
+  }
+  return Buffer.from(`${cipher}:${password}`).toString('base64url');
+}
 
 function protocol(value: unknown): Protocol {
   if (value === 'hy2') return 'hysteria2';
@@ -117,8 +146,10 @@ function clashUri(input: unknown): string {
   if (type === 'vless' || type === 'vmess' || type === 'trojan') stream(p, params);
   const tls = p.tls === undefined ? false : boolean(p.tls);
   if (type === 'vmess') {
+    const cipher = required(p.cipher ?? 'auto');
+    if (!['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305'].includes(cipher.toLowerCase())) throw unsupported;
     const body = { v: '2', ps: name, add: string(p.server).replace(/^\[|\]$/g, ''), port: String(p.port), id: required(p.uuid),
-      aid: String(integer(p.alterId ?? 0)), scy: required(p.cipher ?? 'auto'), net: params.get('type'), type: 'none',
+      aid: String(integer(p.alterId ?? 0)), scy: cipher, net: params.get('type'), type: 'none',
       host: params.get('host') ?? '', path: params.get('serviceName') ?? params.get('path') ?? '', tls: tls ? 'tls' : '',
       sni: params.get('sni') ?? '', fp: params.get('fp') ?? '', alpn: params.get('alpn') ?? '',
       insecure: params.get('insecure') ?? '0', ...(params.has('udp') ? { udp: params.get('udp') } : {}) };
@@ -126,11 +157,10 @@ function clashUri(input: unknown): string {
   }
   let auth: string;
   if (type === 'ss') {
-    const cipher = required(p.cipher);
-    if (cipher.includes(':')) throw invalid;
-    auth = Buffer.from(`${cipher}:${required(p.password)}`).toString('base64url');
+    auth = ssCredentials(p);
   } else if (type === 'vless') {
     auth = encodeURIComponent(required(p.uuid));
+    if (p.flow && !['xtls-rprx-vision', 'xtls-rprx-vision-udp443'].includes(string(p.flow))) throw unsupported;
     if (p['reality-opts'] !== undefined) {
       const reality = record(p['reality-opts']);
       onlyKeys(reality, 'public-key short-id');
@@ -141,7 +171,15 @@ function clashUri(input: unknown): string {
     } else params.set('security', tls ? 'tls' : 'none');
   } else {
     auth = encodeURIComponent(required(p.password));
-    if (type === 'tuic') auth = `${encodeURIComponent(required(p.uuid))}:${auth}`;
+    if (type === 'tuic') {
+      if (p['udp-relay-mode'] !== undefined && !['native', 'quic'].includes(string(p['udp-relay-mode']))) throw unsupported;
+      if (p['congestion-controller'] !== undefined && !['cubic', 'new_reno', 'bbr', 'bbr_meta_v1', 'bbr_meta_v2'].includes(string(p['congestion-controller']))) throw unsupported;
+      auth = `${encodeURIComponent(required(p.uuid))}:${auth}`;
+    }
+    if (type === 'hysteria2' && (p.obfs !== undefined || p['obfs-password'] !== undefined)) {
+      if (!['salamander', 'gecko'].includes(required(p.obfs))) throw unsupported;
+      required(p['obfs-password']);
+    }
     for (const field of ['up', 'down']) {
       if (p[field] !== undefined) params.set(field, typeof p[field] === 'number' ? String(integer(p[field])) : required(p[field]));
     }
@@ -174,6 +212,15 @@ function flag(value: unknown) {
   if (!['1', '0', 'true', 'false'].includes(String(value)) || typeof value === 'object') throw invalid;
 }
 
+// Older accepted caches may still contain VMess links without an explicit TLS verification policy.
+export function normalizeExternalVmessTls(line: string, parsedBody?: Fields): string {
+  try {
+    const body = parsedBody ?? record(JSON.parse(base64(line.slice(8))));
+    if (body.insecure !== undefined || body.allowInsecure !== undefined) return line;
+    return `vmess://${Buffer.from(JSON.stringify({ ...body, insecure: '0' })).toString('base64')}`;
+  } catch { return line; } // The caller reports malformed links through its normal skip handling.
+}
+
 function checkedUri(line: string): string {
   const type = protocol(line.split('://', 1)[0]);
   string(line);
@@ -185,6 +232,7 @@ function checkedUri(line: string): string {
     if (body.aid !== undefined) integer(body.aid);
     for (const key of ['udp', 'insecure', 'allowInsecure']) if (body[key] !== undefined) flag(body[key]);
     for (const key of ['ps', 'add', 'id', 'scy', 'net', 'host', 'path', 'tls', 'sni', 'fp', 'alpn']) if (body[key] !== undefined) string(body[key]);
+    line = normalizeExternalVmessTls(line, body);
   } else {
     if (type === 'ss' && !line.split(/[?#]/, 1)[0]!.includes('@')) {
       // Legacy SS encodes the entire authority; emit SIP002 so all three artifacts can consume it.
@@ -229,7 +277,7 @@ export function parseExternalSubscription(content: string): ParseResult {
   const skip = (reason: string) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
   const add = <T>(item: T, convert: (value: T) => string) => {
     try { urls.push(convert(item)); }
-    catch (error) { skip(error === unsupportedProtocol || error === unsupported ? error : invalid); }
+    catch (error) { skip(error === unsupportedProtocol || error === unsupported || error === unsupportedSsCipher ? error : invalid); }
   };
   try {
     let input = content.trim();

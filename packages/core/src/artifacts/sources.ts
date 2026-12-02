@@ -2,9 +2,12 @@ import type { KernelType } from '../kernels/types.js';
 import { MihomoAdapter } from '../kernels/mihomoAdapter.js';
 import { proxyUrlProtocol } from '../nodes/nodeProxy.js';
 import type { NodeProxyConfig } from '../nodes/types.js';
+import { normalizeExternalVmessTls } from './externalParser.js';
 
 export interface CollectedProxySource {
   url: string; kernel: KernelType | 'external'; nodeId: string; location: string;
+  /** Stable owner of a published external link. Its nodeId identifies the collected revision. */
+  externalSourceId?: string;
   /** 来源所属节点的订阅出口设置；由收集方附带，生成产物时统一应用。 */
   proxy?: NodeProxyConfig;
 }
@@ -70,8 +73,8 @@ export function applyNodeDisplayNames(sources: readonly CollectedProxySource[]):
   });
 }
 
-function assignNames(named: NamedSource[]): CollectedProxySource[] {
-  const used = new Set<string>();
+function assignNames(named: NamedSource[], reservedNames: readonly string[] = []): CollectedProxySource[] {
+  const used = new Set(reservedNames);
   const nextSuffix = new Map<string, number>();
   return named.map(item => {
     const base = item.baseName || `${item.source.location || '代理节点'} ${item.protocol}`;
@@ -85,12 +88,19 @@ function assignNames(named: NamedSource[]): CollectedProxySource[] {
 }
 
 /** Use the same final links in raw, Base64 and the local Clash template. */
-export function mergeSubscriptionSources(candidates: CollectedProxySource[], warnings: string[]): CollectedProxySource[] {
-  if (!candidates.some(source => source.kernel === 'external')) return applyNodeDisplayNames(dedupeProxySources(candidates));
+export function mergeSubscriptionSources(candidates: CollectedProxySource[], warnings: string[], reservedNames?: readonly string[]) {
+  const blockingErrors: string[] = [];
+  if (!candidates.some(source => source.kernel === 'external')) return { sources: applyNodeDisplayNames(dedupeProxySources(candidates)), blockingErrors };
   const seen = new Set<string>();
-  const distinct = candidates.filter(source => {
+  const normalized = candidates.map(source => source.kernel === 'external' && source.url.startsWith('vmess://')
+    ? { ...source, url: normalizeExternalVmessTls(source.url) } : source);
+  const distinct = normalized.filter(source => {
     const parsed = MihomoAdapter.parseProxyUri(source.url);
     if (!parsed) {
+      if (source.kernel !== 'external') {
+        blockingErrors.push(`纳管节点 ${source.nodeId} 的 ${proxyUrlProtocol(source.url)} 代理无法转换为 Clash 配置，已阻止混合发布`);
+        return true;
+      }
       warnings.push(`节点 ${source.nodeId} 有无法转换的代理，已跳过`);
       return false;
     }
@@ -100,7 +110,8 @@ export function mergeSubscriptionSources(candidates: CollectedProxySource[], war
     seen.add(identity);
     return true;
   });
-  return assignNames(applyNodeDisplayNames(distinct).map(readSource));
+  const sources = applyNodeDisplayNames(distinct);
+  return { sources: blockingErrors.length ? sources : assignNames(sources.map(readSource), reservedNames), blockingErrors };
 }
 
 function render(named: NamedSource[]): string {

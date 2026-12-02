@@ -11,12 +11,13 @@ export interface ExternalSource {
   nodeCount: number; usedCache: boolean; error: string | null;
   skippedCount: number; skipReasons: { reason: string; count: number }[];
 }
-interface StoredSource extends ExternalSource { url: string; revision: string; urls: string[] }
+interface StoredSource extends ExternalSource { url: string; revision: string; legacyRevision?: string; acceptedUrls: string[] }
+export interface ExternalRead { id: string; revision: string; attemptedAt: string; freshUrls?: string[] }
 const storageKey = 'external-subscriptions/sources.json';
-function summary({ url, revision, urls, ...source }: StoredSource): ExternalSource { return source; }
+function summary({ url, revision, legacyRevision, acceptedUrls, ...source }: StoredSource): ExternalSource { return source; }
 function emptyState(enabled: boolean) {
   return { status: enabled ? 'pending' as const : 'disabled' as const, lastAttemptAt: null, lastSuccessAt: null,
-    nodeCount: 0, usedCache: false, error: null, skippedCount: 0, skipReasons: [], urls: [], revision: randomUUID() };
+    nodeCount: 0, usedCache: false, error: null, skippedCount: 0, skipReasons: [], acceptedUrls: [], revision: randomUUID() };
 }
 function sourceConfig(input: Record<string, unknown>, previous?: StoredSource) {
   const { name = previous?.name, url = previous?.url, enabled = previous?.enabled ?? true } = input;
@@ -29,7 +30,19 @@ function sourceConfig(input: Record<string, unknown>, previous?: StoredSource) {
 
 export class ExternalSourceService {
   constructor(private readonly state: StateStore, private readonly fetchContent = fetchExternalSubscription, private readonly now = () => new Date()) {}
-  private async read(): Promise<StoredSource[]> { return JSON.parse(await this.state.get(storageKey) ?? '[]'); }
+  private async read(): Promise<StoredSource[]> {
+    const records: (StoredSource | (Omit<StoredSource, 'acceptedUrls'> & { urls: string[] }))[] = JSON.parse(await this.state.get(storageKey) ?? '[]');
+    if (records.every(record => 'acceptedUrls' in record)) return records;
+    // Earlier versions cached every preflight. Only published links prove acceptance.
+    const published: CollectedProxySource[] = JSON.parse(await this.state.get('artifact-state/sources.json') ?? '[]');
+    const lastUpdate = JSON.parse(await this.state.get('artifact-state/last-update.json') ?? 'null');
+    return records.map(record => {
+      if ('acceptedUrls' in record) return record;
+      const { urls, ...config } = record;
+      const acceptedUrls = published.filter(item => item.kernel === 'external' && item.nodeId === `external:${record.revision}`).map(item => item.url);
+      return { ...config, acceptedUrls, legacyRevision: record.revision, lastSuccessAt: acceptedUrls.length ? lastUpdate?.timestamp ?? null : null };
+    });
+  }
   private mutate<T>(change: (sources: StoredSource[]) => T): Promise<T> {
     return this.state.withLock('external-subscriptions/config', async () => {
       const sources = await this.read();
@@ -65,17 +78,31 @@ export class ExternalSourceService {
       return true;
     });
   }
-  async publishIfActive(ids: string[], publish: () => Promise<void>) {
+  async publishIfActive(ids: string[], publish: () => Promise<void>, reads: ExternalRead[] = []) {
     await this.state.withLock('external-subscriptions/config', async () => {
-      const active = new Set(await this.activeIds());
-      if (ids.some(id => !active.has(id))) throw new Error('订阅来源已变更，请重新生成');
+      const configured = await this.read();
+      const active = new Map(configured.filter(s => s.enabled).map(s => [`external:${s.revision}`, s]));
+      if (ids.some(id => !active.has(id)) || reads.some(read => active.get(`external:${read.revision}`)?.id !== read.id)) {
+        throw new Error('订阅来源已变更，请重新生成');
+      }
       await publish();
+      for (const read of reads) {
+        if (!read.freshUrls) continue;
+        const source = active.get(`external:${read.revision}`)!;
+        source.acceptedUrls = read.freshUrls;
+        source.lastSuccessAt = read.attemptedAt;
+      }
+      if (reads.some(read => read.freshUrls)) await this.state.set(storageKey, JSON.stringify(configured));
     });
   }
-  async activeIds() { return (await this.read()).filter(s => s.enabled).map(s => `external:${s.revision}`); }
+  async activeVersions() {
+    return (await this.read()).filter(s => s.enabled).map(({ id, revision, legacyRevision }) => ({ id, revision, legacyRevision }));
+  }
+  async activeIds() { return (await this.activeVersions()).map(s => `external:${s.revision}`); }
 
   async collect() {
     const configured = await this.read();
+    const attempts = new Map<string, { read: ExternalRead; source: ExternalSource; urls: string[] }>();
     for (const source of configured.filter(s => s.enabled)) {
       const lastAttemptAt = this.now().toISOString();
       let urls: string[] = [];
@@ -89,22 +116,33 @@ export class ExternalSourceService {
       } catch (cause) { error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败'; }
       await this.mutate(sources => {
         const current = sources.find(s => s.revision === source.revision);
-        if (!current || (current.lastAttemptAt && current.lastAttemptAt > lastAttemptAt)) return;
-        if (!error) { current.urls = urls; current.lastSuccessAt = lastAttemptAt; }
-        Object.assign(current, { lastAttemptAt, error, skipReasons, skippedCount: skipReasons.reduce((n, item) => n + item.count, 0),
-          nodeCount: current.urls.length, usedCache: Boolean(error && current.urls.length),
-          status: !error ? 'success' : current.urls.length ? 'cached' : 'failed' });
+        if (!current) return;
+        const candidates = error ? current.acceptedUrls : urls;
+        const attempt: ExternalSource = { ...summary(current), lastAttemptAt, error, skipReasons, skippedCount: skipReasons.reduce((n, item) => n + item.count, 0),
+          nodeCount: candidates.length, usedCache: Boolean(error && candidates.length),
+          status: !error ? 'success' : candidates.length ? 'cached' : 'failed' };
+        if (!current.lastAttemptAt || current.lastAttemptAt <= lastAttemptAt) Object.assign(current, attempt);
+        attempts.set(current.revision, { urls: candidates, source: attempt,
+          read: { id: current.id, revision: current.revision, attemptedAt: lastAttemptAt, ...(!error ? { freshUrls: urls } : {}) } });
       });
     }
     const current = await this.read();
+    const revisions = new Map(configured.filter(source => source.enabled).map(source => [source.id, source.revision]));
+    if (current.some(source => source.enabled && revisions.get(source.id) !== source.revision)) throw new Error('订阅来源已变更，请重新生成');
     const sources: CollectedProxySource[] = [];
     const errors: string[] = [];
-    for (const s of current.filter(item => item.enabled)) {
-      const nodeId = `external:${s.revision}`;
-      for (const url of s.urls) sources.push({ url, nodeId, location: '', kernel: 'external' });
+    const reads: ExternalRead[] = [];
+    const externalSources = current.map(item => {
+      const attempt = attempts.get(item.revision);
+      if (!attempt) return summary(item);
+      const s = attempt.source;
+      reads.push(attempt.read);
+      const nodeId = `external:${item.revision}`;
+      for (const url of attempt.urls) sources.push({ url, nodeId, externalSourceId: s.id, location: '', kernel: 'external' });
       if (s.error) errors.push(`来源 ${s.name}：${s.error}${s.usedCache ? '，已使用缓存' : ''}`);
       if (s.skippedCount) errors.push(`来源 ${s.name} 已跳过 ${s.skippedCount} 项：${s.skipReasons.map(x => `${x.reason} (${x.count})`).join('、')}`);
-    }
-    return { sources, errors, externalSources: current.map(summary) };
+      return s;
+    });
+    return { sources, errors, reads, externalSources };
   }
 }

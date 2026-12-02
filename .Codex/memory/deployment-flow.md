@@ -14,8 +14,9 @@ metadata:
   under that user's `~/.config/miobridge`; a validated service receipt selects
   subsequent upgrade, repair and uninstall behavior.
 - Initialize the Dashboard administrator on the server with `miobridge auth init`.
-  Verify application login and anonymous API rejection through the HTTPS proxy
-  before switching off the Dashboard site's legacy Basic Auth.
+  Before upgrading, configure same-host Nginx to overwrite `X-Real-IP` with
+  `$remote_addr` on the loopback hop. Verify application login and anonymous API
+  rejection through the HTTPS proxy before switching off legacy Basic Auth.
 - Initialize the browser administrator with `miobridge auth init` as the Dashboard service user. On upgrades, verify application login through the existing HTTPS proxy before disabling the Dashboard site's Nginx Basic Auth. See `docs/DEPLOYMENT.md` for rollback.
 - Production Dashboard is served by the installed CLI together with its
   same-origin control-plane API; a static frontend host is not authoritative.

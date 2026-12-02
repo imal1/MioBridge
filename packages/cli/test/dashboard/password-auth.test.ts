@@ -9,6 +9,44 @@ import { createNodeDashboardDependencies } from '../../src/dashboard/server/node
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
+async function loginFixture() {
+  const root = await mkdtemp(join(tmpdir(), 'miobridge-login-limit-'));
+  roots.push(root);
+  const composition = createNodeCore({ env: { MIOBRIDGE_CONFIG_DIR: root } });
+  const { auth } = composition.core;
+  const { admin_token } = await auth.ensure();
+  const app = createDashboardApp({ auth, root, fallbackToIndex: false, reservedPaths: ['/api'], dependencies: createNodeDashboardDependencies(composition) });
+  const login = (remoteAddress: string, headers: Record<string, string | string[]>, token = admin_token) =>
+    app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress, headers, payload: { token } });
+  return { app, login };
+}
+
+it.each(['127.0.0.1', '::1', '::ffff:127.0.0.1'])('isolates client login limits behind the loopback proxy %s', async peer => {
+  const { app, login } = await loginFixture();
+  try {
+    const first = { 'x-real-ip': '2001:db8::1' };
+    const second = { 'x-real-ip': '192.0.2.2' };
+    for (let i = 0; i < 10; i++) expect((await login(peer, first, 'incorrect')).statusCode).toBe(401);
+    expect((await login(peer, first)).statusCode).toBe(429);
+    expect((await login(peer, {})).statusCode).toBe(200);
+    expect((await login(peer, second)).statusCode).toBe(200);
+    expect((await login(peer, first)).statusCode).toBe(429);
+  } finally { await app.close(); }
+});
+
+it.each(['127.0.0.1', '192.0.2.10'])('falls back to the socket peer %s without a trusted single client IP', async peer => {
+  const { app, login } = await loginFixture();
+  try {
+    for (let i = 0; i < 10; i++) expect((await login(peer, {}, 'incorrect')).statusCode).toBe(401);
+    expect((await login(peer, { 'x-forwarded-for': '192.0.2.2' })).statusCode).toBe(429);
+    for (const invalid of ['unknown', '192.0.2.2, 192.0.2.3', ['192.0.2.2', '192.0.2.3']]) {
+      expect((await login(peer, { 'x-real-ip': invalid })).statusCode).toBe(429);
+    }
+    const validHeader = await login(peer, { 'x-real-ip': '192.0.2.2' });
+    expect(validHeader.statusCode).toBe(peer === '127.0.0.1' ? 200 : 429);
+  } finally { await app.close(); }
+});
+
 it.each(['fresh', 'token-only'])('authenticates and revokes sessions for a %s installation', async installation => {
   const root = await mkdtemp(join(tmpdir(), 'miobridge-password-'));
   roots.push(root);

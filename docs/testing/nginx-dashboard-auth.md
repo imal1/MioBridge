@@ -51,6 +51,7 @@ http {
             proxy_pass http://127.0.0.1:23540;
             proxy_set_header Host $http_host;
             proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Real-IP $remote_addr;
             proxy_http_version 1.1;
             proxy_buffering off;
             proxy_read_timeout 1h;
@@ -74,6 +75,8 @@ curl -si http://127.0.0.1:23540/api/status
 ```
 
 Open `/manage` in a fresh private browser session, sign in and confirm the original URL and the protected page. The screenshots show the filled form immediately before submission. [Desktop](../images/quickstart-login.png) · [Mobile](../images/quickstart-login-mobile.png)
+
+To check the login limit, use two clients with distinct source IPs as seen by Nginx. From the first, submit ten incorrect logins within one minute. An immediate login with valid credentials should receive 429. Within the same minute, valid credentials from the second IP should receive 200. The loopback-only listener above requires distinct local source addresses for this check.
 
 Restore the saved site rules and verify the Basic challenge before shutting down the test processes.
 

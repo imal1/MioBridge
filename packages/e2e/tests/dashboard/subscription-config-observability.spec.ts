@@ -279,7 +279,10 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 });
 
 test.describe('E12 · 正式订阅文件', () => {
-  test('三个正式订阅文件可验证、预览、复制 URL 和下载', async ({ page, request }) => {
+  test('启用订阅令牌后三个正式订阅文件可验证、预览、复制 URL 和下载', async ({ page, request }) => {
+    expect((await request.post('/api/auth/subscription')).ok()).toBe(true);
+    const session = await (await request.get('/api/auth/session')).json();
+    expect(session.subscriptionRequired).toBe(true);
     await grantClipboard(page);
     await page.goto('/manage/status');
     await expect(page.getByText('原始链接', { exact: true })).toBeVisible();
@@ -300,13 +303,16 @@ test.describe('E12 · 正式订阅文件', () => {
     for (const item of cases) {
       const row = artifactRow(page, item.name);
       await expect(row).toHaveCount(1);
-      const publicResponse = await request.get(`/${item.name}`);
+      const address = new URL(`/${item.name}`, page.url());
+      expect((await request.get(address.href)).status()).toBe(401);
+      address.searchParams.set('token', session.subscriptionToken);
+      const publicResponse = await request.get(address.href);
       expect(publicResponse.ok()).toBeTruthy();
       expect(publicResponse.headers()['content-type']).toContain(item.contentType);
       const expectedContent = await publicResponse.text();
 
       await row.getByRole('button', { name: '复制 URL', exact: true }).click();
-      await expect.poll(() => clipboardText(page)).toBe(new URL(`/${item.name}`, page.url()).toString());
+      await expect.poll(() => clipboardText(page)).toBe(address.href);
 
       await row.getByRole('button', { name: '预览', exact: true }).click();
       const preview = page.getByRole('dialog');

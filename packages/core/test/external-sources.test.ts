@@ -52,7 +52,11 @@ it('restores last-good results across restarts and invalidates snapshots when th
   expect(reply).not.toHaveBeenCalled();
   const initial = await open().collect();
   expect(reply).toHaveBeenCalledWith(upstream);
-  const lastSuccessAt = initial.externalSources[0]!.lastSuccessAt;
+  expect(initial.externalSources[0]!.lastSuccessAt).toBeNull();
+  reply.mockRejectedValueOnce(new Error('timeout before publication'));
+  expect((await open().collect()).sources).toEqual([]);
+  await open().publishIfActive(await open().activeIds(), async () => {}, initial.reads);
+  const lastSuccessAt = initial.reads[0]!.attemptedAt;
   reply.mockRejectedValueOnce(new Error(upstream));
   const cached = await open().collect();
   expect(cached.externalSources[0]).toMatchObject({ nodeCount: 1, lastSuccessAt, status: 'cached', usedCache: true });

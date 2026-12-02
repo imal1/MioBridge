@@ -8,6 +8,8 @@ export interface StateStore {
   readonly kind: 'file' | 'redis';
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ttlSeconds?: number): Promise<void>;
+  /** Atomically replace the expected value. A null expectation requires an absent key. */
+  compareAndSet?(key: string, expected: string | null, value: string): Promise<boolean>;
   del(key: string): Promise<void>;
   listKeys(prefix: string): Promise<string[]>;
   withLock<T>(key: string, fn: () => Promise<T>): Promise<T>;
@@ -114,6 +116,14 @@ export class RedisStateStore implements StateStore {
   }
   get(key: string) { return this.command<string | null>(['GET', NS + key]); }
   async set(key: string, value: string, ttlSeconds?: number) { const command: (string | number)[] = ['SET', NS + key, value]; if (ttlSeconds) command.push('EX', ttlSeconds); await this.command(command); }
+  async compareAndSet(key: string, expected: string | null, value: string): Promise<boolean> {
+    if (expected === null) return await this.command(['SET', NS + key, value, 'NX']) === 'OK';
+    const result = await this.command<number>(['EVAL', `
+      if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      redis.call('SET', KEYS[1], ARGV[2])
+      return 1`, 1, NS + key, expected, value]);
+    return result === 1;
+  }
   async del(key: string) { await this.command(['DEL', NS + key]); }
   async listKeys(prefix: string) { const keys = await this.command<string[]>(['KEYS', (NS + prefix).replace(/[*?[\]\\]/g, '\\$&') + '*']); return (keys ?? []).map(key => key.slice(NS.length)); }
   withLock<T>(key: string, fn: () => Promise<T>) { return this.mutex.run(key, () => this.distributedLock(key, fn)); }

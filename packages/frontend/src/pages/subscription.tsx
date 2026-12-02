@@ -188,28 +188,28 @@ export default function SubscriptionPage() {
           </div>
 
           {/* 任务历史 */}
-          <div className="mb-card overflow-hidden">
+          <div className="mb-card @container overflow-hidden">
             <div style={{ padding: '12px 18px 8px' }}>
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>任务历史</h2>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>刷新与服务重启后可恢复；失败任务支持按原输入重试。</p>
             </div>
-            <Table aria-label="任务历史" className="min-w-[460px]">
-              <TableHeader><TableRow><TableHead>生成记录</TableHead><TableHead>步骤</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
-              <TableBody>
+            <Table aria-label="任务历史" className="min-w-0 @max-lg:block">
+              <TableHeader className="@max-lg:sr-only"><TableRow><TableHead>生成记录</TableHead><TableHead>步骤</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+              <TableBody className="@max-lg:block">
                 {jobs.map(job => {
                   const tone = jobTone(job)
                   return (
-                    <TableRow key={job.id}>
-                      <TableCell style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
+                    <TableRow key={job.id} className="@max-lg:grid @max-lg:grid-cols-[minmax(0,1fr)_auto]">
+                      <TableCell className="col-span-full" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
                         <span style={{ fontWeight: 600, fontSize: 12.5 }}>{job.nodesGenerated} 个节点</span><br />
                         <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{new Date(job.createdAt).toLocaleString('zh-CN')} · 来源 {job.sourcesSucceeded}/{job.sourcesTotal}</span>
                       </TableCell>
-                      <TableCell style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{STEP_LABELS[job.step]} · {job.message}{job.diff && <details><summary>查看差异</summary><p>新增：{job.diff.added.join('、') || '无'}</p><p>删除：{job.diff.removed.join('、') || '无'}</p></details>}</TableCell>
+                      <TableCell className="[overflow-wrap:anywhere]" style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{STEP_LABELS[job.step]} · {job.message}{job.diff && <details><summary>查看差异</summary><p>新增：{job.diff.added.join('、') || '无'}</p><p>删除：{job.diff.removed.join('、') || '无'}</p></details>}</TableCell>
                       <TableCell style={{ padding: '9px 10px', borderTop: '1px solid var(--border)' }}>
                         <StatusPill tone={tone}>{jobStatusText(job)}</StatusPill>
                       </TableCell>
-                      <TableCell style={{ padding: '9px 18px', borderTop: '1px solid var(--border)', textAlign: 'right' }}>
-                        <span style={{ display: 'inline-flex', gap: 6 }}>
+                      <TableCell className="col-span-full" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
+                        <span className="flex flex-wrap gap-1.5 @lg:justify-end">
                           {job.status === 'blocked' && <Dialog>
                             <DialogTrigger asChild><Button size="sm" variant="outline">强制发布</Button></DialogTrigger>
                             <DialogContent><DialogHeader><DialogTitle>强制发布订阅？</DialogTitle><DialogDescription>强制发布可能移除客户端中的代理节点，请确认已查看差异。</DialogDescription></DialogHeader>

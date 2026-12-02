@@ -201,6 +201,7 @@ export interface SubscriptionPreflight {
 }
 
 export interface SubscriptionJob {
+  clashGenerated?: boolean;
   externalSources?: SubscriptionSource[];
   diff?: { added: string[]; removed: string[] }
   id: string;

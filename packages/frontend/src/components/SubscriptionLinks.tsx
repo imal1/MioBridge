@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { apiService } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
+import { useSubscriptionAddress } from '@/lib/subscriptionAddress'
 import { errorMessage } from '@/lib/errorMessage'
 import type { ArtifactState } from '@/lib/types'
 
@@ -22,22 +23,6 @@ const clients = [
   ['v2rayN', 'subscription.txt', 'v2rayn://install-config?url='],
 ] as const
 
-async function readAddress({ signal }: { signal: AbortSignal }) {
-  const response = await fetch('/api/auth/session', { signal, cache: 'no-store' })
-  if (!response.ok) throw new Error('无法读取订阅地址')
-  const session = await response.json()
-  if (typeof session.subscriptionRequired !== 'boolean' ||
-    (session.subscriptionRequired && !(typeof session.subscriptionToken === 'string' && session.subscriptionToken))) {
-    throw new Error('无法读取订阅令牌设置')
-  }
-  const base = new URL(session.publicBaseUrl || window.location.origin)
-  if (!['http:', 'https:'].includes(base.protocol)) throw new Error('订阅公网地址无效')
-  base.pathname = base.pathname.replace(/\/*$/, '/')
-  base.search = ''
-  base.hash = ''
-  return { base: base.href, token: session.subscriptionRequired ? String(session.subscriptionToken) : '' }
-}
-
 interface LinksProps {
   file?: FileName
   onFileChange?: (file: FileName) => void
@@ -48,14 +33,8 @@ interface LinksProps {
 export function SubscriptionLinks({ file, onFileChange, availableFiles, updatedAt }: LinksProps) {
   const [localFile, setLocalFile] = useState<FileName>('clash.yaml')
   const selected = file ?? localFile
-  const session = useQuery({ queryKey: ['subscription-address'], queryFn: readAddress, gcTime: 0, staleTime: 0 })
+  const { session, address } = useSubscriptionAddress()
   const available = (name: FileName) => availableFiles === undefined || availableFiles.includes(name)
-  function address(name: FileName) {
-    if (!session.data || session.isError) return ''
-    const url = new URL(name, session.data.base)
-    if (session.data.token) url.searchParams.set('token', session.data.token)
-    return url.href
-  }
   const url = address(selected)
   const usable = available(selected) && Boolean(url)
   const local = session.data && /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]$)/.test(new URL(session.data.base).hostname)
@@ -78,7 +57,7 @@ export function SubscriptionLinks({ file, onFileChange, availableFiles, updatedA
     </div>
     {session.isError && <p role="alert">{errorMessage(session.error)} <Button variant="link" size="sm" onClick={() => void session.refetch()}>重试读取地址</Button></p>}
     {local && <p className="text-sm text-muted-foreground">当前地址可能仅在本机或局域网可用。<Link className="underline" to="/config">设置公网地址</Link></p>}
-    <FileActions key={`${selected}:${url}`} file={selected} updatedAt={updatedAt} url={url} usable={usable} />
+    <FileActions key={`${selected}:${url}`} file={selected} updatedAt={updatedAt} url={url} downloadUrl={address(selected, true)} usable={usable} />
     {session.data && !session.isError && clients.some(([, name]) => available(name)) &&
       <details><summary className="cursor-pointer text-sm font-semibold">客户端导入</summary>
         <div className="mt-2 flex flex-wrap gap-2">{clients.filter(([, name]) => available(name)).map(([client, name, prefix]) => {
@@ -89,7 +68,7 @@ export function SubscriptionLinks({ file, onFileChange, availableFiles, updatedA
   </section>
 }
 
-function FileActions({ file, updatedAt, url, usable }: { file: FileName; updatedAt?: string; url: string; usable: boolean }) {
+function FileActions({ file, updatedAt, url, downloadUrl, usable }: { file: FileName; updatedAt?: string; url: string; downloadUrl: string; usable: boolean }) {
   const [qr, setQr] = useState('')
   const [previewOpen, setPreviewOpen] = useState(false)
   const preview = useQuery({
@@ -100,8 +79,6 @@ function FileActions({ file, updatedAt, url, usable }: { file: FileName; updated
       return result.data
     },
   })
-  const download = url && new URL(url)
-  if (download) download.searchParams.set('download', '1')
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" disabled={!usable} aria-expanded={Boolean(qr) && usable} onClick={() => {
@@ -111,7 +88,7 @@ function FileActions({ file, updatedAt, url, usable }: { file: FileName; updated
         } catch { toast.error('地址过长，无法生成二维码') }
       }}>{qr && usable ? '关闭二维码' : '二维码'}</Button>
       <Button size="sm" variant="outline" disabled={!usable} aria-expanded={previewOpen && usable} onClick={() => setPreviewOpen(!previewOpen)}>{previewOpen && usable ? '关闭预览' : '预览'}</Button>
-      {usable && download ? <Button size="sm" variant="outline" asChild><a href={download.href} download={file}>下载</a></Button> : <Button size="sm" variant="outline" disabled>下载</Button>}
+      {usable ? <Button size="sm" variant="outline" asChild><a href={downloadUrl} download={file}>下载</a></Button> : <Button size="sm" variant="outline" disabled>下载</Button>}
     </div>
     {qr && usable && <img src={qr} alt="订阅地址二维码" width={240} height={240} className="h-auto max-w-full" />}
     {previewOpen && usable && <div className="min-w-0 rounded-lg bg-secondary p-3" aria-label="文件预览">

@@ -40,9 +40,16 @@ miobridge subscription url --qr
 
 ## 从旧 Nginx Basic Auth 升级
 
-1. 备份当前 Dashboard 站点文件到 Nginx 加载目录之外，保留密码文件。保持旧 Basic Auth 生效，执行 `miobridge upgrade`。仅配置了令牌的安装需要以 Dashboard 系统用户执行 `miobridge auth init`。
-2. 确认 HTTPS 站点把页面与 `/api/` 转发给同机 Dashboard。若旧站点返回临时页面，在旧认证保护下改为反向代理。在代理位置设置 `proxy_set_header Host $http_host;` 和 `proxy_set_header X-Forwarded-Proto $scheme;`，后端使用回环地址。修改后执行 `nginx -t`，成功后再重载该实例。
-3. 通过旧 Basic Auth 后，用新账号登录，在同一浏览器打开 `/api/status` 并确认返回 200。直连后端的匿名 `curl -i http://127.0.0.1:3000/api/status` 应返回 JSON 401。
+1. 备份当前 Dashboard 站点文件到 Nginx 加载目录之外，保留密码文件。升级期间保持旧 Basic Auth 生效。
+2. 确认 HTTPS 站点把页面与 `/api/` 转发给同机 Dashboard。若旧站点返回临时页面，在旧认证保护下改为反向代理。使用回环地址连接后端，并在代理位置设置以下请求头。Nginx 用连接来源地址覆盖 `X-Real-IP`，Dashboard 仅从受信回环连接读取这个地址，按客户端 IP 限制登录尝试。修改后执行 `nginx -t`，成功后再重载该实例。
+
+   ```nginx
+   proxy_set_header Host $http_host;
+   proxy_set_header X-Forwarded-Proto $scheme;
+   proxy_set_header X-Real-IP $remote_addr;
+   ```
+
+3. 执行 `miobridge upgrade`。仅配置了令牌的安装需要以 Dashboard 系统用户执行 `miobridge auth init`。通过旧 Basic Auth 后，用新账号登录，在同一浏览器打开 `/api/status` 并确认返回 200。直连后端的匿名 `curl -i http://127.0.0.1:3000/api/status` 应返回 JSON 401。
 4. 只移除 Dashboard 代理位置的 `auth_basic` 和 `auth_basic_user_file`。若继承了上层规则，在该位置设置 `auth_basic off;`。保留 TLS、反向代理和其他站点认证。运行 `nginx -t`，通过后重载。
 5. 在新的无痕窗口打开站点，应直接看到 MioBridge 登录表单。匿名访问 `/` 返回 200，访问 `/api/status` 返回 JSON 401，两者均无 `WWW-Authenticate`。登录后管理接口返回 200。
 6. 如需回退，恢复本站备份配置，执行 `nginx -t`，通过后重载该实例。用新的匿名请求确认首页返回 401，响应包含 `WWW-Authenticate: Basic`。

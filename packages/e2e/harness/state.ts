@@ -77,6 +77,7 @@ export interface FixtureDeploymentEvent {
 }
 
 export interface FixtureSubscriptionJob {
+  clashGenerated?: boolean;
   id: string;
   idempotencyKey: string;
   actorRole: 'admin';
@@ -128,6 +129,7 @@ export interface HarnessControls {
   monitoringFailure?: boolean;
   subscriptionReady?: boolean;
   subscriptionJobStatus?: FixtureSubscriptionJob['status'];
+  clashGenerationFailed?: boolean;
   subscriptionFailure?: boolean;
   subscriptionPreflightFailure?: boolean;
   subscriptionStartFailure?: boolean;
@@ -276,14 +278,17 @@ export function seedSubscriptionJob(state: HarnessState, status: FixtureSubscrip
   state.subscriptionEvents.clear();
   const id = `subscription-${++state.sequence}`;
   const terminal = ['succeeded', 'partial', 'failed'].includes(status);
+  const clashFailed = status === 'partial' && state.controls.clashGenerationFailed === true;
   const job: FixtureSubscriptionJob = {
+    ...(status === 'partial' ? { clashGenerated: !clashFailed } : {}),
     id, idempotencyKey: `fixture-${id}`, actorRole: 'admin', status,
     step: terminal ? 'done' : status === 'running' ? 'convert' : 'collect',
     progress: terminal ? 100 : status === 'running' ? 68 : 0,
     message: status === 'succeeded' ? '订阅生成完成' : status === 'partial' ? '部分来源失败' : status === 'failed' ? '订阅生成失败' : status === 'running' ? '正在转换' : '已进入队列',
     sourcesTotal: 3, sourcesSucceeded: status === 'failed' ? 0 : status === 'partial' ? 2 : 3,
     nodesGenerated: status === 'failed' ? 0 : 4,
-    warnings: status === 'partial' ? ['一个远端来源不可用'] : [], errors: status === 'failed' ? ['FIXTURE_FAILURE'] : [],
+    warnings: status === 'partial' ? ['一个远端来源不可用'] : [],
+    errors: clashFailed ? ['Clash生成失败: 配置验证失败，策略组不存在 https://feed.example/private-path?token=fixture-token'] : status === 'failed' ? ['FIXTURE_FAILURE'] : [],
     createdAt: now(), ...(status === 'queued' ? {} : { startedAt: now() }),
     ...(terminal ? { finishedAt: now() } : {}),
     ...(status === 'succeeded' || status === 'partial' ? { backupId: `backup-${id}` } : {}),

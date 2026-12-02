@@ -5,7 +5,16 @@ import { SubscriptionLinks } from '@/components/SubscriptionLinks'
 import { Button } from '@/components/ui/button'
 import { useConvertModal } from '@/context/AppContext'
 import { useArtifacts, useSubscriptionJobs } from '@/lib/queries'
-import type { ArtifactState } from '@/lib/types'
+import type { ArtifactState, SubscriptionJob } from '@/lib/types'
+
+function updateFailed(job: SubscriptionJob, file: ArtifactState['name']) {
+  if (job.status === 'failed' || job.status === 'blocked') return true
+  if (job.status !== 'partial' || file !== 'clash.yaml') return false
+  // Older jobs only recorded a conversion failure in the errors array.
+  return job.clashGenerated === undefined
+    ? job.errors.some(error => error.startsWith('Clash生成失败:'))
+    : !job.clashGenerated
+}
 
 export default function SubscriptionHome() {
   const [file, setFile] = useState<ArtifactState['name']>('clash.yaml')
@@ -16,8 +25,9 @@ export default function SubscriptionHome() {
   const artifact = files.find(item => item.name === file)
   const usable = Boolean(artifact?.exists && artifact.valid)
   const latest = jobs.data?.find(job => job.status !== 'running' && job.status !== 'queued')
-  const failed = latest?.status === 'failed' || latest?.status === 'blocked'
-  const lastSuccess = artifact?.updatedAt && usable ? artifact.updatedAt : jobs.data?.find(job => job.status === 'succeeded' || job.status === 'partial')?.finishedAt
+  const failed = latest && updateFailed(latest, file)
+  const lastSuccess = artifact?.updatedAt && usable ? artifact.updatedAt : jobs.data?.find(job =>
+    job.status === 'succeeded' || (job.status === 'partial' && !updateFailed(job, file)))?.finishedAt
   const empty = artifacts.isSuccess && !files.some(item => item.exists)
   const title = artifacts.isPending ? '正在检查订阅…' : artifacts.isError ? '无法读取订阅状态' : usable ? '订阅可用' : empty ? '尚未生成订阅' : '所选订阅格式不可用'
   const Icon = usable ? CircleCheck : artifacts.isPending ? Rss : CircleAlert

@@ -50,16 +50,17 @@ miobridge upgrade
 
 ### Upgrading a Dashboard behind Nginx
 
-1. Keep the site's legacy Basic Auth active through the upgrade. For a token-only installation, run `miobridge auth init` on the server. Existing Bearer clients and subscription links continue to work.
-2. Back up the active Dashboard site configuration outside Nginx's include directories and retain the password file. Make sure the HTTPS site proxies the Dashboard, including `/api/`. In its `location /`, use the following directives with the actual Dashboard port. The server accepts `X-Forwarded-Proto` only from a loopback peer.
+1. Before upgrading, back up the active Dashboard site configuration outside Nginx's include directories and retain the password file. Keep the site's legacy Basic Auth active through the upgrade.
+2. Make sure the HTTPS site proxies the Dashboard, including `/api/`. In its `location /`, use the following directives with the actual Dashboard port. MioBridge accepts `X-Forwarded-Proto` and `X-Real-IP` from a loopback peer. Nginx must overwrite `X-Real-IP` with the connecting client's address so each client IP gets its own login limit. Test and reload this configuration before upgrading.
 
    ```nginx
    proxy_pass http://127.0.0.1:3000;
    proxy_set_header Host $http_host;
    proxy_set_header X-Forwarded-Proto $scheme;
+   proxy_set_header X-Real-IP $remote_addr;
    ```
 
-3. While Basic Auth is still active, pass its prompt, sign in with the MioBridge account and confirm `/api/status` returns 200 in that browser. An anonymous request directly to `http://127.0.0.1:3000/api/status` must return 401. If the old site serves a temporary page, point it at the Dashboard under the existing Basic Auth before checking login. Test and reload the site configuration after any change.
+3. Run `miobridge upgrade`. For a token-only installation, run `miobridge auth init` on the server. Existing Bearer clients and subscription links continue to work. While Basic Auth is still active, pass its prompt, sign in with the MioBridge account and confirm `/api/status` returns 200 in that browser. An anonymous request directly to `http://127.0.0.1:3000/api/status` must return 401. If the old site serves a temporary page, point it at the Dashboard under the existing Basic Auth before checking login. Test and reload the site configuration after any change.
 4. Remove `auth_basic` and `auth_basic_user_file` from the Dashboard location. If it inherits Basic Auth, use `auth_basic off;` there. Keep TLS, proxy headers and other sites' access rules. Run `nginx -t` and reload the site's Nginx instance only if the test succeeds.
 5. In a fresh private window, the HTTPS address must open the MioBridge username/password form. A fresh client must receive 200 for `/` and a JSON 401 for `/api/status`, both without `WWW-Authenticate`. Sign in again and check `/api/status` for 200. To roll back, restore the saved site configuration, test and reload the same instance, then verify the anonymous HTTPS request to `/` gets 401 with `WWW-Authenticate: Basic` again.
 

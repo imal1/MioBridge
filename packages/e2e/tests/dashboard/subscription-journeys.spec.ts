@@ -56,6 +56,28 @@ test('生成失败后仍可复制旧订阅并查看该任务日志', async ({ pa
   expect(job?.id).toBeTruthy();
   await page.getByRole('link', { name: '查看原因' }).click();
   await expect(page.getByRole('textbox', { name: '任务 ID' })).toHaveValue(String(job?.id));
+  await expect(page.locator('figure pre')).toContainText('FIXTURE_FAILURE');
+});
+
+test('仅 Clash 更新失败时可切换到新产物，并查看脱敏后的转换原因', async ({ page, control }) => {
+  await control({ subscriptionJobStatus: 'partial', clashGenerationFailed: true, artifactStale: 'clash.yaml' });
+  await page.goto('/');
+  const reason = page.getByRole('link', { name: '查看原因' });
+  await expect(page.getByText('上次更新失败，旧订阅仍可用。', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeEnabled();
+  await expect(page.locator('time[datetime]')).toHaveAttribute('datetime', '2026-01-01T00:00:00.000Z');
+  for (const format of ['通用 Base64', '原始链接']) {
+    await page.getByRole('button', { name: format, exact: true }).click();
+    await expect(reason).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeEnabled();
+  }
+  await page.getByRole('button', { name: 'Clash / mihomo' }).click();
+  await reason.click();
+  const log = page.locator('figure pre');
+  await expect(log).toContainText('配置验证失败，策略组不存在');
+  await expect(log).toContainText('一个远端来源不可用');
+  await expect(log).not.toContainText('private-path');
+  await expect(log).not.toContainText('fixture-token');
 });
 
 test('首次未生成时提供添加来源和生成入口', async ({ page, control }) => {

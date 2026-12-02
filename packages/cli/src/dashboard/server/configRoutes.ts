@@ -1,3 +1,4 @@
+import { redactSubscriptionDiagnostic, type SubscriptionJob, type SubscriptionJobEvent } from '../../operations/subscriptionJobs.js';
 import type { DashboardRouteRegistrar, DashboardServerDependencies } from './composition.js';
 import type { DashboardRequest, DashboardResponse } from './http.js';
 
@@ -78,13 +79,14 @@ export function registerConfigRoutes(
             : task;
         } else if (source === 'subscription') {
           if (!taskId) throw new Error('订阅任务日志需要 taskId');
-          const events = await deps.subscription.events(taskId);
-          const lines = events.success
-            ? ((events.data as { events?: Array<Record<string, unknown>> } | undefined)?.events ?? []).map(event => `${String(event.timestamp ?? '')} [${String(event.status ?? '')}] ${String(event.message ?? '')} (${String(event.progress ?? 0)}%)`)
-            : [];
-          result = events.success
-            ? { success: true, data: taskLogResult('subscription', taskId, lines.join('\n'), level, query, component, from, to), timestamp: NOW() }
-            : events;
+          const [events, job] = await Promise.all([deps.subscription.events(taskId), deps.subscription.get(taskId)]);
+          if (!events.success) result = events;
+          else if (!job.success) result = job;
+          else {
+            const history = (events.data as { events?: SubscriptionJobEvent[] } | undefined)?.events ?? [];
+            const content = subscriptionLogContent(history, job.data as SubscriptionJob | null);
+            result = { success: true, data: taskLogResult('subscription', taskId, content, level, query, component, from, to), timestamp: NOW() };
+          }
         } else {
           if (!nodeId) throw new Error('Agent 日志需要节点');
           result = await deps.config.getRemoteLogs(nodeId, {
@@ -179,6 +181,21 @@ export function registerConfigRoutes(
       }
     },
   });
+}
+
+function subscriptionLogContent(events: SubscriptionJobEvent[], job: SubscriptionJob | null): string {
+  const lines = events.map(event => `${event.timestamp} [${event.status}] ${redactSubscriptionDiagnostic(event.message)} (${event.progress}%)`);
+  if (job) {
+    const timestamp = job.finishedAt ?? job.startedAt ?? job.createdAt;
+    for (const [level, messages] of [['warn', job.warnings], ['error', job.errors]] as const) {
+      for (const message of messages ?? []) {
+        for (const line of redactSubscriptionDiagnostic(message).split(/\r?\n/)) {
+          if (line) lines.push(`${timestamp} [${level}] ${line}`);
+        }
+      }
+    }
+  }
+  return lines.join('\n');
 }
 
 function taskLogResult(source: string, taskId: string, content: string, level: string, query: string, component: string, from?: number, to?: number) {

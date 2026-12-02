@@ -2,6 +2,7 @@ import { AuthService } from '@miobridge/core';
 import { recordMetric } from '../../operations/metricHistory.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { DashboardServerDependencies } from './composition.js';
 import { registerCompatRoutes } from './compatRoutes.js';
@@ -132,7 +133,7 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (!path.startsWith('/api/') && !['/clash.yaml', '/subscription.txt', '/raw.txt'].includes(path)) return;
-      // The same-host Nginx site terminates TLS and overwrites X-Forwarded-Proto.
+      // Same-host Nginx overwrites X-Forwarded-Proto and X-Real-IP on the loopback hop.
       const peer = req.raw.socket.remoteAddress;
       const localProxy = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
       const protocol = localProxy && req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol;
@@ -142,7 +143,8 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
         return reply.code(403).send({ success: false, error: '跨站请求被拒绝' });
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
-        const key = req.ip;
+        const realIp = req.headers['x-real-ip'];
+        const key = localProxy && typeof realIp === 'string' && isIP(realIp) ? realIp : peer ?? 'unknown';
         const now = Date.now();
         if (failures.size >= 1000) {
           for (const [ip, entry] of failures) if (entry.until <= now) failures.delete(ip);

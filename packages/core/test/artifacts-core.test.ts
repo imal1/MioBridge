@@ -1,9 +1,9 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ArtifactService, MioBridgeCore, createRuntimePaths, createStateStore,
+  ArtifactService, ExternalSourceService, FileStateStore, MioBridgeCore, createRuntimePaths, createStateStore,
   type CoreLogger, type RemoteSourceCollector,
 } from '../src/index.js';
 
@@ -150,6 +150,118 @@ describe('ArtifactService', () => {
       '节点 bad-agent 内核 sing-box 返回了不可路由的回环或监听地址，已跳过',
     ]);
   });
+});
+
+async function externalFixture() {
+  const { root, config } = await setup();
+  const paths = createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: root } });
+  const feed = Array.from({ length: 4 }, (_, i) => `trojan://pass@feed${i}.example:443#node${i}`).join('\n');
+  const fetch = vi.fn(async () => feed);
+  const managed = ['vless://id@managed.example:443#managed'];
+  const convert = vi.fn(async (content: string) => `proxies:\n${content}`);
+  const open = () => {
+    const state = new FileStateStore(paths);
+    const external = new ExternalSourceService(state, fetch);
+    const artifacts = new ArtifactService({ config, logger, state, external,
+      local: { isAvailable: async () => true, extractNodeUrls: async () => managed },
+      remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
+      clash: { checkHealth: async () => true, convertToClashByContent: convert },
+    });
+    return { artifacts, external, state };
+  };
+  const files = () => Promise.all(['raw.txt', 'subscription.txt', 'clash.yaml'].map(name => readFile(join(config.staticDir, name), 'utf8')));
+  return { open, fetch, managed, convert, feed, files };
+}
+
+it('protects the published count across URL rotation and rejects a forced stale snapshot', async () => {
+  const { open, fetch, files } = await externalFixture();
+  const { artifacts, external } = open();
+  const { id } = await external.create({ name: 'feed', url: 'https://feed.example/first' });
+  await artifacts.updateSubscription();
+  const before = await files();
+  const stale = await artifacts.preflight();
+  await external.update(id, { url: 'https://feed.example/second' });
+  fetch.mockRejectedValue(new Error('upstream timeout'));
+  await expect(artifacts.updateSubscription()).rejects.toMatchObject({ previous: 5, current: 1 });
+  await expect(artifacts.updateSubscription({ force: true, snapshot: stale.snapshot! })).rejects.toThrow('来源已变更');
+  expect(await files()).toEqual(before);
+  expect((await artifacts.updateSubscription({ force: true })).nodesCount).toBe(1);
+  expect((await artifacts.updateSubscription()).nodesCount).toBe(1);
+});
+
+it('recovers the last publication from revision-only metadata and keeps its baseline on a URL edit', async () => {
+  const { open, fetch, files } = await externalFixture();
+  const { artifacts, external, state } = open();
+  const { id } = await external.create({ name: 'feed', url: 'https://feed.example/legacy' });
+  await artifacts.updateSubscription();
+  const before = await files();
+  const key = 'external-subscriptions/sources.json';
+  const [{ acceptedUrls, ...record }] = JSON.parse((await state.get(key))!);
+  await state.set(key, JSON.stringify([{ ...record, urls: ['trojan://pass@rejected.example:443#rejected'] }]));
+  const published = JSON.parse((await state.get('artifact-state/sources.json'))!);
+  for (const source of published) delete source.externalSourceId;
+  await state.set('artifact-state/sources.json', JSON.stringify(published));
+  fetch.mockRejectedValue(new Error('upstream timeout'));
+  const recovered = await open().artifacts.preflight();
+  expect(recovered.externalSources).toMatchObject([{ status: 'cached', nodeCount: acceptedUrls.length }]);
+  expect(recovered.snapshot!.sources.map(source => source.url).join('\n')).toBe(before[0]);
+  await external.update(id, { url: 'https://feed.example/rotated' });
+  await expect(artifacts.updateSubscription()).rejects.toMatchObject({ previous: 5, current: 1 });
+  await external.remove(id);
+  expect((await artifacts.updateSubscription()).nodesCount).toBe(1);
+});
+
+it('rejects a revision change during conversion even if every external link was deduplicated', async () => {
+  const { open, fetch, managed, files } = await externalFixture();
+  const { artifacts, external } = open();
+  await artifacts.updateSubscription();
+  const before = await files();
+  const { id } = await external.create({ name: 'feed', url: 'https://feed.example/original' });
+  fetch.mockResolvedValue(managed[0]!);
+  await expect(artifacts.updateSubscription({ force: true, onProgress: async step => {
+    if (step === 'validate') await external.update(id, { url: 'https://feed.example/rotated' });
+  } })).rejects.toThrow('来源已变更');
+  expect(await files()).toEqual(before);
+  fetch.mockRejectedValue(new Error('upstream timeout'));
+  expect((await external.collect()).sources).toEqual([]);
+});
+
+it.each(['drop', 'conversion'] as const)('uses the accepted feed after %s rejection, restart and timeout', async reason => {
+  const { open, files, fetch, convert, feed } = await externalFixture();
+  const { artifacts, external } = open();
+  await external.create({ name: 'feed', url: 'https://feed.example/subscription' });
+  await artifacts.updateSubscription();
+  const before = await files();
+  const acceptedAt = (await external.list())[0]!.lastSuccessAt;
+  expect(acceptedAt).toBeTruthy();
+  fetch.mockResolvedValue(reason === 'drop' ? feed.split('\n')[0]! : feed.replaceAll('feed', 'changed'));
+  if (reason === 'conversion') convert.mockRejectedValueOnce(new Error('invalid Clash'));
+  const preflight = await artifacts.preflight();
+  await expect(artifacts.updateSubscription({ snapshot: preflight.snapshot! })).rejects.toThrow(reason === 'drop' ? '发布已阻止' : '校验失败');
+  expect(await files()).toEqual(before);
+  fetch.mockRejectedValue(new Error('upstream timeout'));
+  const restarted = open();
+  const result = await restarted.artifacts.updateSubscription();
+  expect(result.externalSources).toMatchObject([{ status: 'cached', nodeCount: 4, lastSuccessAt: acceptedAt }]);
+  expect(await files()).toEqual(before);
+});
+
+it('retains a managed WireGuard link and blocks a mixed replacement even when forced', async () => {
+  const { open, managed, files } = await externalFixture();
+  const { artifacts, external } = open();
+  const wireguard = 'wireguard://private@wg.example:51820#tunnel';
+  managed.push(wireguard);
+  await artifacts.updateSubscription();
+  const before = await files();
+  expect(before[0]).toContain(wireguard);
+  expect(Buffer.from(before[1]!, 'base64').toString()).toBe(before[0]);
+  await external.create({ name: 'feed', url: 'https://feed.example/subscription' });
+  const preflight = await artifacts.preflight();
+  expect(preflight.ready).toBe(false);
+  expect(preflight.blockingErrors.join()).toMatch(/local.*wireguard/i);
+  expect(preflight.blockingErrors.join()).not.toContain('private@');
+  await expect(artifacts.updateSubscription({ snapshot: preflight.snapshot!, force: true })).rejects.toThrow(/wireguard/i);
+  expect(await files()).toEqual(before);
 });
 
 describe('MioBridgeCore', () => {

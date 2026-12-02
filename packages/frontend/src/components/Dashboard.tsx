@@ -12,6 +12,7 @@ import type { ApiStatus } from '@/lib/api'
 import type { ArtifactState, ClusterStatus } from '@/lib/types'
 import { apiService } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
+import { useSubscriptionAddress } from '@/lib/subscriptionAddress'
 import {
   useArtifacts, useClusterStatus, useComponentDeployments, useMetrics, useStatus, useValidateArtifacts,
 } from '@/lib/queries'
@@ -88,6 +89,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
   const cluster = (clusterQuery.data ?? null) as ClusterStatus | null
   const metrics = metricsQuery.data ?? null
   const artifacts = artifactsQuery.data ?? []
+  const { session, address } = useSubscriptionAddress(artifacts.some(item => item.exists))
   const tasks = Object.values(deploymentsQuery.data ?? {})
   const activeTasks = tasks.filter(t => t.status === 'running' || t.status === 'pending')
   const error = initialError ?? (statusQuery.error ?? clusterQuery.error ?? metricsQuery.error)?.message ?? null
@@ -127,13 +129,10 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
     ['平均部署耗时', metrics?.summary.deploymentAverageDurationMs == null ? null : Math.round(metrics.summary.deploymentAverageDurationMs / 1000), ' 秒'],
   ] as const
 
-  const copyUrl = useCallback(async (name: string) => {
+  const copyUrl = useCallback(async (url: string) => {
     try {
-      const session = await fetch('/api/auth/session').then(response => { if (!response.ok) throw new Error('登录已失效'); return response.json() })
-      const url = new URL(`/${name}`, session.publicBaseUrl || window.location.origin)
-      if (session.subscriptionRequired) url.searchParams.set('token', session.subscriptionToken)
-      await copyText(url.toString())
-      toast.success('已复制公共订阅文件 URL', { description: url.toString() })
+      await copyText(url)
+      toast.success('已复制公共订阅文件 URL')
     } catch {
       toast.error('复制失败，请在订阅页查看地址')
     }
@@ -191,7 +190,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
 
       <section className="grid grid-cols-1 items-start gap-[14px] lg:[grid-template-columns:minmax(0,1.5fr)_minmax(0,1fr)]">
         {/* 输出订阅文件 */}
-        <div className="mb-card overflow-hidden">
+        <div className="mb-card @container min-w-0 overflow-hidden">
           <div className="flex items-center justify-between px-[18px] pb-2.5 pt-[14px]">
             <div>
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>输出订阅文件</h2>
@@ -201,47 +200,47 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
               {checking ? '验证中…' : '验证全部'}
             </Button>
           </div>
-          <div className="overflow-x-auto">
-            <Table className="min-w-[460px]" style={{ minWidth: 560 }}>
-              <TableHeader>
-                <TableRow>
-                  <TableHead style={{ padding: '6px 18px' }}>订阅文件</TableHead>
-                  <TableHead style={{ padding: '6px 10px' }}>状态</TableHead>
-                  <TableHead style={{ padding: '6px 10px' }}>大小</TableHead>
-                  <TableHead style={{ padding: '6px 10px' }}>更新时间</TableHead>
-                  <TableHead style={{ padding: '6px 18px', textAlign: 'right' }}>操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {artifacts.map(item => {
-                  const tone = freshnessTone(item)
-                  return (
-                    <TableRow key={item.name}>
-                      <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
-                        <span style={{ fontWeight: 600, fontSize: 12.5 }}>{ARTIFACT_LABEL[item.name] ?? item.name}</span><br />
-                        <span className="signal-mono" style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>/{item.name}</span>
-                      </TableCell>
-                      <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>
-                        <StatusPill tone={tone}>{item.valid ? freshnessLabel(item.freshness) : '无效/缺失'}</StatusPill>
-                      </TableCell>
-                      <TableCell className="signal-mono" style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 11.5 }}>{formatBytes(item.size)}</TableCell>
-                      <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}>{item.updatedAt ? formatDate(item.updatedAt) : '尚未生成'}</TableCell>
-                      <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)', textAlign: 'right' }}>
-                        <span style={{ display: 'inline-flex', gap: 6 }}>
-                          <Button size="sm" variant="outline" onClick={() => copyUrl(item.name)} disabled={!item.exists}>复制 URL</Button>
-                          <Button size="sm" variant="outline" onClick={() => openPreview(item.name)} disabled={!item.exists}>预览</Button>
-                          <Button asChild size="sm" className="aria-disabled:opacity-50"><a href={item.exists ? apiService.getDownloadUrl(item.name) : undefined} download aria-disabled={!item.exists}>下载</a></Button>
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-                {artifacts.length === 0 ? (
-                  <TableRow><TableCell colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>订阅文件状态尚未加载。</TableCell></TableRow>
-                ) : null}
-              </TableBody>
-            </Table>
-          </div>
+          {session.isError && <Alert variant="destructive">{session.error.message} <Button size="sm" variant="link" onClick={() => void session.refetch()}>重试读取地址</Button></Alert>}
+          <Table aria-label="输出订阅文件" className="min-w-0 @max-xl:block">
+            <TableHeader className="@max-xl:sr-only">
+              <TableRow>
+                <TableHead style={{ padding: '6px 18px' }}>订阅文件</TableHead>
+                <TableHead style={{ padding: '6px 10px' }}>状态</TableHead>
+                <TableHead style={{ padding: '6px 10px' }}>大小</TableHead>
+                <TableHead style={{ padding: '6px 10px' }}>更新时间</TableHead>
+                <TableHead style={{ padding: '6px 18px', textAlign: 'right' }}>操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="@max-xl:block">
+              {artifacts.map(item => {
+                const tone = freshnessTone(item)
+                const url = item.exists ? address(item.name) : ''
+                return (
+                  <TableRow key={item.name} className="@max-xl:grid @max-xl:grid-cols-2">
+                    <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
+                      <span style={{ fontWeight: 600, fontSize: 12.5 }}>{ARTIFACT_LABEL[item.name] ?? item.name}</span><br />
+                      <span className="signal-mono" style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>/{item.name}</span>
+                    </TableCell>
+                    <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>
+                      <StatusPill tone={tone}>{item.valid ? freshnessLabel(item.freshness) : '无效/缺失'}</StatusPill>
+                    </TableCell>
+                    <TableCell className="signal-mono" style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 11.5 }}><span className="@xl:hidden">大小 </span>{formatBytes(item.size)}</TableCell>
+                    <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}><span className="@xl:hidden">更新 </span>{item.updatedAt ? formatDate(item.updatedAt) : '尚未生成'}</TableCell>
+                    <TableCell className="col-span-full" style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
+                      <span className="flex flex-wrap gap-1.5 @xl:justify-end">
+                        <Button size="sm" variant="outline" onClick={() => copyUrl(url)} disabled={!url}>复制 URL</Button>
+                        <Button size="sm" variant="outline" onClick={() => openPreview(item.name)} disabled={!item.exists}>预览</Button>
+                        <Button asChild size="sm" className="aria-disabled:opacity-50"><a href={url ? address(item.name, true) : undefined} download aria-disabled={!url}>下载</a></Button>
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+              {artifacts.length === 0 ? (
+                <TableRow><TableCell colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>订阅文件状态尚未加载。</TableCell></TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
           <div className="flex items-center gap-2 px-[18px] py-2.5" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
             <ArrowLeftRight size="1em" />需要临时转换外部订阅？
             <Button variant="link" className="px-0" onClick={openConvertModal}>打开临时转换器</Button>

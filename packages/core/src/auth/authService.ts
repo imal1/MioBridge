@@ -54,8 +54,7 @@ function cookieSession(cookie: string) {
 export class AuthService {
   constructor(private readonly state: StateStore, private readonly now: () => number = Date.now) {}
 
-  private async load(newInstall?: boolean): Promise<AuthConfig> {
-    const raw = await this.state.get('auth.yaml');
+  private async configFrom(raw: string | null, newInstall?: boolean): Promise<AuthConfig> {
     if (raw !== null) {
       const value = parse(raw) as AuthConfig;
       const admin = value?.administrator;
@@ -65,25 +64,37 @@ export class AuthService {
       }
       return value;
     }
-    const value = {
+    return {
       admin_token: token(), subscription_token: token(),
       subscription_required: newInstall ?? !(await this.state.get('config.yaml') || await this.state.get('nodes.yaml')),
     };
-    await this.state.set('auth.yaml', JSON.stringify(value));
-    return value;
   }
 
   ensure(newInstall?: boolean): Promise<AuthConfig> {
-    return this.state.withLock('auth', () => this.load(newInstall));
+    return this.update(undefined, newInstall);
   }
 
-  private update(change: (config: AuthConfig) => void): Promise<AuthConfig> {
-    return this.state.withLock('auth', async () => {
-      const config = await this.load();
-      change(config);
-      await this.state.set('auth.yaml', JSON.stringify(config));
-      return config;
-    });
+  private async update(change?: (config: AuthConfig) => void, newInstall?: boolean): Promise<AuthConfig> {
+    const key = 'auth.yaml';
+    if (this.state.kind === 'file') {
+      return this.state.withLock('auth', async () => {
+        const raw = await this.state.get(key);
+        const config = await this.configFrom(raw, newInstall);
+        change?.(config);
+        if (raw === null || change) await this.state.set(key, JSON.stringify(config));
+        return config;
+      });
+    }
+
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const raw = await this.state.get(key);
+      const config = await this.configFrom(raw, newInstall);
+      if (raw !== null && !change) return config;
+      change?.(config);
+      if (!this.state.compareAndSet) throw new Error('Redis 认证状态需要原子写入支持');
+      if (await this.state.compareAndSet(key, raw, JSON.stringify(config))) return config;
+    }
+    throw new Error('认证状态并发更新冲突，请重试');
   }
 
   async setCredentials(username: string, password: string, mode: 'init' | 'reset'): Promise<void> {

@@ -61,7 +61,18 @@ export class MihomoAdapter {
       return { version, build_time: new Date().toISOString(), commit: 'unknown' };
     } catch (error) { this.options.logger.error('获取 mihomo 版本失败', { error: String(error) }); return null; }
   }
-  async convertToClashByContent(content: string): Promise<string> {
+  async prepareTemplate() {
+    const document = await this.loadTemplate();
+    const groups = document.get('proxy-groups', true);
+    if (!YAML.isSeq(groups)) throw new Error('Mihomo 模板 proxy-groups 必须是数组');
+    const reservedNames = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'PASS-RULE', 'COMPATIBLE', 'GLOBAL'];
+    for (const group of groups.toJS(document, { maxAliasCount: 50 })) {
+      if (typeof group?.name === 'string') reservedNames.push(group.name);
+    }
+    return { reservedNames, convertToClashByContent: (content: string) => this.renderClash(content, document.clone()) };
+  }
+  convertToClashByContent(content: string): Promise<string> { return this.renderClash(content); }
+  private async renderClash(content: string, template?: YAML.Document): Promise<string> {
     const lines = content.split('\n').map(line => line.trim()).filter(Boolean);
     const parsed = lines.map(line => ({ line, proxy: MihomoAdapter.parseProxyUri(line) }));
     const rejected = parsed.filter(item => item.proxy === null);
@@ -81,7 +92,7 @@ export class MihomoAdapter {
       used.add(name);
     }
     const names = proxies.map(proxy => proxy.name);
-    const document = await this.loadTemplate();
+    const document = template ?? await this.loadTemplate();
     document.set('proxies', proxies);
     this.injectProxyNames(document, names);
     const yaml = document.toString({ lineWidth: 0 });
@@ -111,7 +122,7 @@ export class MihomoAdapter {
     }
     return document;
   }
-  private injectProxyNames(document: YAML.Document.Parsed, names: readonly string[]): void {
+  private injectProxyNames(document: YAML.Document, names: readonly string[]): void {
     const groups = document.get('proxy-groups', true);
     if (!YAML.isSeq(groups)) throw new Error('Mihomo 模板 proxy-groups 必须是数组');
     let placeholders = 0;

@@ -1,4 +1,4 @@
-import { PublicationBlockedError, type SourceCollection, type ExternalSource, validateSchedule, nextScheduledRun } from '@miobridge/core';
+import { PublicationBlockedError, redactAgentDiagnostic, type SourceCollection, type SubscriptionPreflight, type ExternalSource, validateSchedule, nextScheduledRun } from '@miobridge/core';
 import { randomUUID } from 'node:crypto';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,7 +7,18 @@ import type { NodeCoreComposition } from '../composition.js';
 export type SubscriptionJobStatus = 'queued' | 'running' | 'succeeded' | 'partial' | 'failed' | 'blocked';
 export type SubscriptionJobStep = 'collect' | 'parse' | 'deduplicate' | 'encode' | 'convert' | 'validate' | 'publish' | 'backup' | 'done';
 
+interface StartJobInput {
+  force?: boolean;
+  idempotencyKey?: string;
+  retryOf?: string;
+  retryAttempt?: number;
+  retryRootId?: string;
+}
+
 export interface SubscriptionJob {
+  readonly scheduled?: boolean;
+  readonly preflightRejected?: boolean;
+  readonly clashGenerated?: boolean;
   readonly diff?: { added: string[]; removed: string[] };
   readonly externalSources?: readonly ExternalSource[];
   readonly force?: boolean;
@@ -84,6 +95,7 @@ export class SubscriptionJobService {
   }
   #loaded = false;
   #lastPurge = 0;
+  readonly #pendingStarts = new Map<string, Promise<{ jobId: string }>>();
   readonly #snapshots = new Map<string, SourceCollection>();
   #queue: Promise<void> = Promise.resolve();
   readonly #jobs = new Map<string, SubscriptionJob>();
@@ -99,32 +111,62 @@ export class SubscriptionJobService {
 
   preflight() { return this.composition.core.preflightSubscription(); }
 
-  async start(input: { force?: boolean; idempotencyKey?: string; retryOf?: string; retryAttempt?: number; retryRootId?: string } = {}): Promise<{ jobId: string }> {
+  start(input: StartJobInput = {}): Promise<{ jobId: string }> {
+    const key = input.idempotencyKey?.trim();
+    if (!key) return this.enqueue(input, false);
+    const pending = this.#pendingStarts.get(key);
+    if (pending) return pending;
+    const start = this.enqueue(input, false).finally(() => this.#pendingStarts.delete(key));
+    this.#pendingStarts.set(key, start);
+    return start;
+  }
+
+  private async enqueue(input: StartJobInput, scheduled: boolean): Promise<{ jobId: string }> {
     const idempotencyKey = input.idempotencyKey?.trim() || randomUUID();
     const existing = (await this.list()).find(job => job.idempotencyKey === idempotencyKey);
+    if (existing?.preflightRejected) throw new Error(existing.errors.join('; '));
     if (existing) return { jobId: existing.id };
-    const preflight = await this.preflight();
-    if (!preflight.ready) throw new Error(preflight.blockingErrors.join('; '));
     const id = randomUUID();
-    const policy = await this.policy();
-    const lastSuccess = (await this.list()).find(job => job.status === 'succeeded' || job.status === 'partial');
-    const nodeDropWarning = lastSuccess && preflight.nodesEstimated < lastSuccess.nodesGenerated * (1 - policy.nodeDropPercent / 100)
-      ? [`预计节点从 ${lastSuccess.nodesGenerated} 降至 ${preflight.nodesEstimated}，超过 ${policy.nodeDropPercent}% 突降阈值`]
-      : [];
-    const job: SubscriptionJob = {
+    let job: SubscriptionJob = {
       force: input.force === true, id, idempotencyKey, actorRole: 'admin', status: 'queued', step: 'collect', progress: 0,
-      message: '订阅生成任务已进入队列', sourcesTotal: preflight.sourcesTotal,
-      sourcesSucceeded: preflight.sourcesSucceeded ?? preflight.sourcesTotal, nodesGenerated: 0,
-      ...(preflight.externalSources ? { externalSources: preflight.externalSources } : {}),
-      warnings: [...preflight.warnings, ...nodeDropWarning], errors: [], createdAt: this.now().toISOString(),
+      message: '订阅生成任务已进入队列', nodesGenerated: 0, errors: [], createdAt: this.now().toISOString(),
+      sourcesTotal: 0, sourcesSucceeded: 0, warnings: [], ...(scheduled ? { scheduled: true } : {}),
       ...(input.retryOf ? { retryOf: input.retryOf } : {}),
       ...(input.retryAttempt !== undefined ? { retryAttempt: input.retryAttempt } : {}),
       ...(input.retryRootId ? { retryRootId: input.retryRootId } : {}),
     };
-    if (preflight.snapshot) this.#snapshots.set(id, preflight.snapshot);
+    if (!scheduled) {
+      let preflight: SubscriptionPreflight | undefined;
+      try {
+        preflight = await this.preflight();
+        if (!preflight.ready) throw new Error(preflight.blockingErrors.join('; '));
+      } catch (error) {
+        const details = preflight ? await this.preflightDetails(preflight) : undefined;
+        const errors = preflight?.blockingErrors ?? [error instanceof Error ? error.message : String(error)];
+        await this.save({ ...job, ...details, preflightRejected: true, status: 'failed', step: 'done', progress: 100,
+          message: '订阅来源预检失败', errors: errors.map(redactSubscriptionDiagnostic), warnings: (details?.warnings ?? []).map(redactSubscriptionDiagnostic),
+          finishedAt: this.now().toISOString() });
+        throw error;
+      }
+      job = { ...job, ...await this.preflightDetails(preflight) };
+      if (preflight.snapshot) this.#snapshots.set(id, preflight.snapshot);
+    }
     await this.save(job);
     setTimeout(() => { void this.run(id); }, 0);
     return { jobId: id };
+  }
+
+  private async preflightDetails(preflight: SubscriptionPreflight) {
+    const warnings = [...preflight.warnings];
+    if (preflight.ready) {
+      const policy = await this.policy();
+      const lastSuccess = (await this.list()).find(job => job.status === 'succeeded' || job.status === 'partial');
+      if (lastSuccess && preflight.nodesEstimated < lastSuccess.nodesGenerated * (1 - policy.nodeDropPercent / 100)) {
+        warnings.push(`预计节点从 ${lastSuccess.nodesGenerated} 降至 ${preflight.nodesEstimated}，超过 ${policy.nodeDropPercent}% 突降阈值`);
+      }
+    }
+    return { sourcesTotal: preflight.sourcesTotal, sourcesSucceeded: preflight.sourcesSucceeded ?? preflight.sourcesTotal,
+      ...(preflight.externalSources ? { externalSources: preflight.externalSources } : {}), warnings };
   }
 
   async list(): Promise<SubscriptionJob[]> {
@@ -234,11 +276,19 @@ export class SubscriptionJobService {
   }
 
   private async runJob(jobId: string): Promise<void> {
-    const initial = await this.require(jobId);
+    let initial = await this.require(jobId);
     if (initial.status !== 'queued') return;
     try {
+      let snapshot = this.#snapshots.get(jobId);
+      if (initial.scheduled) {
+        const preflight = await this.preflight();
+        initial = await this.patch(jobId, { status: 'running', step: 'collect', message: '订阅来源预检',
+          startedAt: this.now().toISOString(), ...await this.preflightDetails(preflight) });
+        if (!preflight.ready) throw new Error(preflight.blockingErrors.join('; '));
+        snapshot = preflight.snapshot;
+      }
       const result = await this.composition.core.updateSubscription({
-        ...(this.#snapshots.has(jobId) ? { snapshot: this.#snapshots.get(jobId)! } : {}),
+        ...(snapshot ? { snapshot } : {}),
         force: initial.force === true,
         onProgress: async step => {
           const progress = { collect: 10, convert: 50, validate: 75, publish: 90, backup: 97 }[step];
@@ -256,7 +306,7 @@ export class SubscriptionJobService {
         status, step: 'done', progress: 100,
         message: status === 'succeeded' ? '订阅生成完成' : '订阅部分生成成功',
         ...(result.externalSources ? { externalSources: result.externalSources } : {}),
-        nodesGenerated: result.nodesCount, ...(result.diff ? { diff: result.diff } : {}),
+        clashGenerated: result.clashGenerated, nodesGenerated: result.nodesCount, ...(result.diff ? { diff: result.diff } : {}),
         warnings: allWarnings,
         errors: result.errors ?? [], backupId: result.backupCreated, finishedAt: this.now().toISOString(),
       });
@@ -303,8 +353,8 @@ export class SubscriptionJobService {
     const slot = this.now().toISOString().slice(0, 16);
     const previous = await this.composition.core.state.get('subscription-schedule/last-slot.txt');
     if (previous === slot) return;
+    await this.enqueue({ idempotencyKey: `schedule:${slot}` }, true);
     await this.composition.core.state.set('subscription-schedule/last-slot.txt', slot);
-    await this.start({ idempotencyKey: `schedule:${slot}` }).catch(() => undefined);
   }
 
   private async scheduleRetry(job: SubscriptionJob): Promise<void> {
@@ -324,10 +374,10 @@ export class SubscriptionJobService {
       try {
         const record = JSON.parse(raw) as { sourceJobId: string; rootJobId: string; attempt: number; dueAt: number };
         if (record.dueAt > this.now().getTime()) continue;
-        await this.start({
+        await this.enqueue({
           idempotencyKey: `policy-retry:${record.rootJobId}:${record.attempt}`,
           retryOf: record.sourceJobId, retryAttempt: record.attempt, retryRootId: record.rootJobId,
-        });
+        }, true);
         await this.composition.core.state.del(key);
       } catch { /* Keep malformed or temporarily blocked retry records for diagnosis. */ }
     }
@@ -394,6 +444,12 @@ export class SubscriptionJobService {
     await this.composition.core.state.set(`subscription-jobs/${job.id}.json`, JSON.stringify(job));
     if (terminal) this.#jobs.set(job.id, job);
   }
+}
+
+export function redactSubscriptionDiagnostic(message: string): string {
+  return redactAgentDiagnostic(message
+    .replace(/(\bauthorization[ \t]*[:=][ \t]*)(?:bearer|basic)[ \t]+[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b[a-z][a-z\d+.-]*:\/\/\S+/gi, '[地址已隐藏]'));
 }
 
 function validatePolicy(value: unknown): SubscriptionPolicy {

@@ -26,6 +26,7 @@ const authValues = new Map<string, string>([['auth.yaml', JSON.stringify({ admin
 const auth = new AuthService({ kind: 'file', get: async key => authValues.get(key) ?? null, set: async (key, value) => { authValues.set(key, value); }, del: async key => { authValues.delete(key); }, listKeys: async prefix => [...authValues.keys()].filter(key => key.startsWith(prefix)), withLock: async (_key, fn) => fn() });
 
 await auth.setCredentials('dashboard-test', 'local-browser-test-password', 'init');
+const baselineAuth = JSON.stringify(await auth.ensure());
 
 function extendRoutes(routes: DashboardRouteRegistrar): void {
   routes.register({
@@ -34,6 +35,7 @@ function extendRoutes(routes: DashboardRouteRegistrar): void {
     async handler(request, response) {
       const scenario = bodyObject(request).scenario;
       await harness.reset(typeof scenario === 'string' ? scenario : 'baseline');
+      authValues.set('auth.yaml', baselineAuth);
       response.json({ success: true });
     },
   });
