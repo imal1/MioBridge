@@ -67,6 +67,21 @@ for path in /subscription.txt /clash.yaml /raw.txt; do
 done
 status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TEST_PORT/api/status")"
 [[ "$status" == 401 ]] || fail "unauthenticated management API was accessible"
+# Verify repeated requests to the compiled runtime accept a standard scrypt hash.
+run_as_user node - "$TEST_HOME/.config/miobridge/auth.yaml" <<'NODE'
+const fs = require('node:fs');
+const { randomBytes, scryptSync } = require('node:crypto');
+const file = process.argv[2];
+const auth = JSON.parse(fs.readFileSync(file, 'utf8'));
+const salt = randomBytes(32);
+auth.administrator = { username: 'systemd-test', salt: salt.toString('hex'),
+  scrypt_hash: scryptSync('fixture-password', salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }).toString('hex') };
+fs.writeFileSync(file, JSON.stringify(auth));
+NODE
+for attempt in 1 2; do
+  curl -fsS -H 'Content-Type: application/json' --data '{"username":"systemd-test","password":"fixture-password"}' \
+    "http://127.0.0.1:$TEST_PORT/api/auth/login" >/dev/null || fail "compiled CLI rejected a valid administrator password"
+done
 run_as_user "$TEST_HOME/.local/bin/miobridge" dashboard status --json > /tmp/status-reconnect.json
 grep -q '"state":"running"' /tmp/status-reconnect.json || fail "service not discoverable after reconnect"
 grep -q '"linger":true' /tmp/status-reconnect.json || fail "status did not report linger"
