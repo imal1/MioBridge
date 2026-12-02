@@ -1,5 +1,6 @@
 import ky, { HTTPError } from 'ky';
 import { KERNEL_TYPES, type ArtifactState, type ComponentDeployStatus, type ComponentState, type DeployComponent, type DeployOperation, type KernelDetection, type KernelType, type MetricsSnapshot, type MetricsSummary, type NodeConfig, type NodeKernelConfig, type NodeProxyConfig, type SshAuthMethod, type SubscriptionJob, type SubscriptionPolicy, type SubscriptionPreflight } from '@/lib/types';
+import type { SubscriptionSource } from '@/lib/types';
 import type { FrontendConfig } from '@/lib/configApi';
 
 export type DetectKernelsPayload =
@@ -76,16 +77,14 @@ export function validateKernelDetections(value: unknown): KernelDetection[] {
   });
 }
 
-// Vite development proxies these same-origin paths to the CLI dashboard server.
-const API_BASE_URL = '';
-
 function createIdempotencyKey(): string {
   return globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 // 创建 ky 实例
 const apiClient = ky.create({
-  prefixUrl: API_BASE_URL,
+  // Nested dashboard routes share the CLI server’s root-level API.
+  prefixUrl: '/',
   timeout: 30000,
   // React Query 统一负责重试（retry: 1）；ky 的 GET 重试若保留会与之叠加，
   // 让一次失败在 3 轮 ky 重试后才冒泡，拖慢内联错误卡出现。故置 0。
@@ -97,7 +96,7 @@ const apiClient = ky.create({
   hooks: {
     beforeError: [
       (error) => {
-        console.error('API 请求失败:', error);
+        console.error('API 请求失败:', error.request.method, new URL(error.request.url).pathname, error.response.status);
         return error;
       }
     ]
@@ -316,7 +315,7 @@ class ApiService {
   // 下载文件URL生成器
   getDownloadUrl(filename: string): string {
     // download=1 让服务端回 attachment；不带该参数的同一 URL 用于「打开」，走 inline。
-    return `${API_BASE_URL}/${filename}?download=1`;
+    return `/${filename}?download=1`;
   }
 
   // 转换订阅内容为Clash配置
@@ -540,6 +539,26 @@ class ApiService {
       const suffix = nodeIds?.length ? `?nodes=${encodeURIComponent(nodeIds.join(','))}` : '';
       return await apiClient.get(`api/cluster/components${suffix}`).json<ApiResponse<{ states: ComponentState[]; updatedAt: string }>>();
     } catch (error) { return this.handleError(error); }
+  }
+
+  async getSubscriptionSources(): Promise<ApiResponse<{ sources: SubscriptionSource[] }>> {
+    try { return await apiClient.get('api/subscription-sources').json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async createSubscriptionSource(source: { name: string; url: string }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
+    try { return await apiClient.post('api/subscription-sources', { json: source }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async updateSubscriptionSource(id: string, patch: { name?: string; url?: string; enabled?: boolean }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
+    try { return await apiClient.patch(`api/subscription-sources/${encodeURIComponent(id)}`, { json: patch }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async deleteSubscriptionSource(id: string): Promise<ApiResponse<{ id: string }>> {
+    try { return await apiClient.delete(`api/subscription-sources/${encodeURIComponent(id)}`).json(); }
+    catch (error) { return this.handleError(error); }
   }
 
   async preflightSubscription(): Promise<ApiResponse<SubscriptionPreflight>> {

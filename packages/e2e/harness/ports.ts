@@ -6,6 +6,7 @@ import type {
   DashboardYamlPort,
   OperationsResult,
 } from '@miobridge/cli';
+import { ExternalSourceService } from '@miobridge/core';
 import { parse as parseYaml } from 'yaml';
 import type { HarnessState, FixtureSubscriptionJob } from './state.js';
 
@@ -171,6 +172,7 @@ export function createCorePort(state: HarnessState): DashboardCorePort {
 
   return {
     config: configFacade,
+    externalSources: new ExternalSourceService(store, async () => state.artifacts.find(item => item.name === 'raw.txt')?.content ?? ''),
     artifacts,
     state: store,
     getConfigPath: () => '/e2e/config/config.yaml',

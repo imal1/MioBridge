@@ -20,8 +20,6 @@ vi.mock('@/lib/api', () => ({
   },
 }))
 
-vi.mock('@iconify/react', () => ({ Icon: () => null }))
-
 function renderDashboard(Dashboard: React.ComponentType, withProvider = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const dashboard = <MemoryRouter><Dashboard /></MemoryRouter>

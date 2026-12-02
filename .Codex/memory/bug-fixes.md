@@ -1,3 +1,12 @@
+## Dashboard 嵌套路由的 API 地址
+
+共享 ky 客户端以 `/` 为前缀。直接打开 `/nodes/:nodeId` 或 `/manage/jobs` 时，浏览器仍向站点根路径的 `/api` 请求数据。
+
+## Dashboard deep links and proxy login (#54, #56)
+
+- Anchor browser API requests to `/` so that `/nodes/:id` and `/manage/jobs` load the same API as the homepage.
+- When the HTTPS site proxies over loopback HTTP, use the proxy's overwritten `X-Forwarded-Proto` for the login Origin check and Secure cookie flag. The direct port still requires authentication.
+
 ## 2026-11-08 · Optimization regressions
 
 Offline sources persist up to 72 hours; publication drop checks preserve previous artifacts, including legacy files without metadata. Atomic state writes and nodes.yaml.bak prevent truncated configuration; mkdir locks serialize CLI/dashboard mutations. Retry text stays editable, schedule toggle saves without overwriting other drafts, and failed onboarding retries Agent installation without duplicating the server. Dashboard download tests establish actual session cookies. See docs/OPTIMIZATION-IMPLEMENTATION.zh-CN.md for validation.

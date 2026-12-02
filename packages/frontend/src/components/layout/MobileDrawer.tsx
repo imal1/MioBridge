@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { createPortal } from 'react-dom'
-import { Icon } from '@iconify/react'
+import { Activity, X } from 'lucide-react'
 import { useAppContext } from '@/context/AppContext'
 import ThemeToggle from '@/components/ThemeToggle'
 import { NAV_ITEMS, NAV_ICONS } from './navigation'
@@ -70,8 +70,7 @@ export default function MobileDrawer() {
           style={{ minHeight: '56px' }}
         >
           <div className="flex items-center gap-2">
-            <Icon
-              icon="ph:wave-sine-light"
+            <Activity
               className="w-5 h-5"
               style={{ color: 'var(--primary)' }}
             />
@@ -90,7 +89,7 @@ export default function MobileDrawer() {
             onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
             aria-label="关闭菜单"
           >
-            <Icon icon="ph:x-light" className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -98,6 +97,7 @@ export default function MobileDrawer() {
         <nav className="flex-1 py-3 space-y-0.5">
           {NAV_ITEMS.map(item => {
             const isActive = location.pathname === item.href
+            const NavIcon = NAV_ICONS[item.icon]
             return (
               <Link
                 key={item.href}
@@ -114,7 +114,7 @@ export default function MobileDrawer() {
                     style={{ top: '50%', transform: 'translateY(-50%)', width: '3px', height: '60%', background: 'var(--primary)' }}
                   />
                 )}
-                <Icon icon={NAV_ICONS[item.icon]} className="w-5 h-5 flex-shrink-0" />
+                <NavIcon className="w-5 h-5 flex-shrink-0" />
                 <span className="text-sm font-medium">{item.label}</span>
               </Link>
             )

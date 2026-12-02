@@ -2,7 +2,9 @@ import { deployAndWait, adoptAndGenerate } from '@/lib/serverSetup'
 import { toast } from 'sonner'
 import { errorMessage } from '@/lib/errorMessage'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Icon } from '@iconify/react'
+import { CheckCircle2, ChevronDown, CircleX, LoaderCircle, Save, ShieldCheck } from 'lucide-react'
+import { Task, TaskContent, TaskItem, TaskTrigger } from '@/components/ai-elements/task'
+import { Checkbox } from '@/components/ui/checkbox'
 import { apiService, type NodePreflightResult } from '@/lib/api'
 import type { KernelType, SshAuthMethod } from '@/lib/types'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -138,6 +140,8 @@ export function AddNodeForm({
     reader.readAsText(file)
   }
 
+  const checksPassed = preflight?.checks.every(item => item.ok)
+
   return <Dialog open={isOpen} onOpenChange={open => { if (!open && !loading) onClose() }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto">
       <form onSubmit={runPreflight}>
@@ -149,17 +153,55 @@ export function AddNodeForm({
           <div className="grid gap-2"><Label htmlFor="node-location">地域标签</Label><Input id="node-location" value={form.location} onChange={event => update('location', event.target.value)} placeholder="可选，例如 🇯🇵 东京；作为客户端代理名前缀" /></div>
           <h3 className="text-sm font-semibold text-muted-foreground">SSH 连接信息</h3>
           <div className="grid grid-cols-[1fr_110px] gap-3"><div className="grid gap-2"><Label htmlFor="ssh-user">用户名</Label><Input id="ssh-user" value={form.sshUser} onChange={event => update('sshUser', event.target.value)} required /></div><div className="grid gap-2"><Label htmlFor="ssh-port">端口</Label><Input id="ssh-port" inputMode="numeric" value={form.sshPort} onChange={event => update('sshPort', event.target.value)} required /></div></div>
-          <div className="grid gap-2"><Label>SSH 认证</Label><div className="flex gap-2"><Button type="button" size="sm" variant={form.sshAuthMethod === 'password' ? 'default' : 'outline'} onClick={() => update('sshAuthMethod', 'password')}>密码</Button><Button type="button" size="sm" variant={form.sshAuthMethod === 'privateKey' ? 'default' : 'outline'} onClick={() => update('sshAuthMethod', 'privateKey')}>私钥</Button></div></div>
+          <div className="grid gap-2" role="group" aria-labelledby="ssh-auth-label"><span id="ssh-auth-label" className="text-sm font-medium">SSH 认证</span><div className="flex gap-2"><Button type="button" size="sm" aria-pressed={form.sshAuthMethod === 'password'} variant={form.sshAuthMethod === 'password' ? 'default' : 'outline'} onClick={() => update('sshAuthMethod', 'password')}>密码</Button><Button type="button" size="sm" aria-pressed={form.sshAuthMethod === 'privateKey'} variant={form.sshAuthMethod === 'privateKey' ? 'default' : 'outline'} onClick={() => update('sshAuthMethod', 'privateKey')}>私钥</Button></div></div>
           {form.sshAuthMethod === 'password' ? <div className="grid gap-2"><Label htmlFor="ssh-password">密码</Label><Input id="ssh-password" type="password" value={form.sshPassword} onChange={event => update('sshPassword', event.target.value)} placeholder={form.sshUser.trim() === 'root' ? 'root 密码用于安装主控公钥，不保存；后续使用专用密钥' : '普通用户密码默认保存'} required /></div> : <div className="grid gap-2"><Label htmlFor="ssh-key">私钥文件</Label><Input id="ssh-key" type="file" onChange={event => uploadKey(event.target.files?.[0])} required /><span className="text-xs text-muted-foreground">{form.sshPrivateKeyName || (form.sshUser.trim() === 'root' ? 'root 私钥用于安装主控公钥，后续使用专用密钥' : '普通用户私钥默认保存')}</span></div>}
 
-          <label className="flex items-center gap-2"><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} disabled={Boolean(loading) || Boolean(createdId)} />自动安装 Agent、识别协议内核并更新订阅</label>
-          {stage && <p role="status">{stage}</p>}
+          <div className="flex items-center gap-2">
+            <Checkbox id="automatic-setup" checked={automatic} onCheckedChange={checked => setAutomatic(checked === true)} disabled={Boolean(loading) || Boolean(createdId)} />
+            <Label htmlFor="automatic-setup">自动安装 Agent、识别协议内核并更新订阅</Label>
+          </div>
+          {stage && <Task>
+            <TaskTrigger title="部署进度">
+              <Button type="button" size="sm" variant="ghost">部署进度<ChevronDown aria-hidden="true" /></Button>
+            </TaskTrigger>
+            <TaskContent>
+              <TaskItem>服务器已保存</TaskItem>
+              {agentReady && <TaskItem>Agent 已安装</TaskItem>}
+              <TaskItem role="status">{stage}</TaskItem>
+            </TaskContent>
+          </Task>}
           {needsKernel && createdId && <div className="flex flex-wrap gap-2">{(['sing-box', 'xray', 'v2ray'] as const).map(kernel => <Button key={kernel} type="button" disabled={Boolean(loading)} onClick={async () => {
             try { await finishSetup(createdId, kernel) } catch (error) { setError(errorMessage(error)); setLoading(null) }
-          }}>安装 {kernel}</Button>)}<Button type="button" onClick={async () => { const id = createdId; reset(); await onComplete(id) }}>稍后配置</Button></div>}
-          {preflight ? <div className="space-y-2 rounded-[20px] border border-[var(--border)] bg-[var(--surface-container)] p-4"><div className="flex items-center justify-between"><p className="font-medium">SSH 预检结果</p><Badge variant={preflight.checks.every(item => item.ok) ? 'secondary' : 'destructive'}>{preflight.checks.every(item => item.ok) ? '全部通过' : '存在阻塞'}</Badge></div>{preflight.checks.map(item => <div key={item.key} className="flex items-center justify-between gap-4 text-sm"><span className="flex items-center gap-2"><Icon icon={item.ok ? 'ph:check-circle-fill' : 'ph:x-circle-fill'} className={item.ok ? 'text-primary' : 'text-destructive'} />{item.label}</span><span className="text-right text-muted-foreground">{item.detail}</span></div>)}<div className="border-t border-[var(--border)] pt-2 text-xs text-muted-foreground">主机指纹：<code className="break-all">{preflight.hostKey}</code></div></div> : null}
+          }}>安装 {kernel}</Button>)}<Button type="button" disabled={Boolean(loading)} onClick={async () => { const id = createdId; reset(); await onComplete(id) }}>稍后配置</Button></div>}
+          {preflight && <div className="space-y-2">
+            <Task>
+              <div className="flex items-center justify-between gap-2">
+                <TaskTrigger title="SSH 预检结果">
+                  <Button type="button" size="sm" variant="ghost">SSH 预检结果<ChevronDown aria-hidden="true" /></Button>
+                </TaskTrigger>
+                <Badge variant={checksPassed ? 'secondary' : 'destructive'}>{checksPassed ? '全部通过' : '存在阻塞'}</Badge>
+              </div>
+              <TaskContent>
+                {preflight.checks.map(item => <TaskItem key={item.key} className="flex flex-wrap items-baseline justify-between gap-x-4">
+                  <span className="flex items-center gap-2 text-foreground">
+                    {item.ok ? <CheckCircle2 aria-label="通过" className="size-4 text-primary" /> : <CircleX aria-label="失败" className="size-4 text-destructive" />}
+                    {item.label}
+                  </span>
+                  <span className="break-all">{item.detail}</span>
+                </TaskItem>)}
+              </TaskContent>
+            </Task>
+            <div className="text-xs text-muted-foreground">主机指纹：<code className="break-all">{preflight.hostKey}</code></div>
+          </div>}
         </div>
-        <DialogFooter><Button type="button" variant="outline" disabled={Boolean(loading)} onClick={onClose}>取消</Button>{preflight?.checks.every(item => item.ok) ? <Button type="button" disabled={Boolean(loading)} onClick={save}><Icon icon={loading === 'save' ? 'ph:spinner-bold' : 'ph:floppy-disk-light'} className={loading === 'save' ? 'animate-spin' : ''} />确认指纹并保存服务器</Button> : <Button type="submit" disabled={Boolean(loading)}><Icon icon={loading === 'preflight' ? 'ph:spinner-bold' : 'ph:shield-check-light'} className={loading === 'preflight' ? 'animate-spin' : ''} />执行 SSH 预检</Button>}</DialogFooter>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={Boolean(loading)} onClick={onClose}>取消</Button>
+          {checksPassed ? <Button type="button" disabled={Boolean(loading)} onClick={save}>
+            {loading === 'save' ? <LoaderCircle className="animate-spin" /> : <Save />}确认指纹并保存服务器
+          </Button> : <Button type="submit" disabled={Boolean(loading)}>
+            {loading === 'preflight' ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}执行 SSH 预检
+          </Button>}
+        </DialogFooter>
       </form>
     </DialogContent>
   </Dialog>

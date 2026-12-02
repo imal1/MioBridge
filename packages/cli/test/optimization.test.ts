@@ -26,6 +26,14 @@ it('enforces API login, strict cookies, CSRF protection and subscription-token i
     expect(login.statusCode).toBe(200);
     const setCookie = String(login.headers['set-cookie']);
     expect(setCookie).toContain('HttpOnly'); expect(setCookie).toContain('SameSite=Strict');
+    const proxiedRequest = {
+      method: 'POST' as const, url: '/api/auth/login', payload: { token: config.admin_token },
+      headers: { host: 'dashboard.example', origin: 'https://dashboard.example', 'x-forwarded-proto': 'https' },
+    };
+    const proxiedLogin = await app.inject({ ...proxiedRequest, remoteAddress: '127.0.0.1' });
+    expect(proxiedLogin.statusCode).toBe(200);
+    expect(proxiedLogin.headers['set-cookie']).toContain('Secure');
+    expect((await app.inject({ ...proxiedRequest, remoteAddress: '192.0.2.10' })).statusCode).toBe(403);
     const cookie = setCookie.split(';')[0]!;
     expect((await app.inject({ url: '/api/auth/session', headers: { cookie } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'POST', url: '/api/auth/subscription', headers: { cookie, origin: 'https://evil.example' } })).statusCode).toBe(403);

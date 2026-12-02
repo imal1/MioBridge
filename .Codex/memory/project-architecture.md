@@ -89,3 +89,10 @@ metadata:
   migrations between Agent runtime users.
 
 - 2026-11-08: AuthService separates admin sessions and subscription tokens; production Fastify startup enforces API authentication. ArtifactService serializes publication with an atomic file-store lock and guards source-count drops before publication. Agent collection is asynchronous and cached; heartbeat and source refresh have separate TTLs.
+- `MioBridgeCore.externalSources` persists external HTTP(S) feed configuration and
+  last-good nodes in `StateStore`. Manual and scheduled jobs use the same artifact
+  preflight. Mixed subscriptions deduplicate by connection fields and share final
+  node names across raw, Base64 and the local Clash template.
+
+- #55/#57: `MioBridgeCore.externalSources` owns upstream URLs, last-good nodes and safe summaries. Manual and scheduled generation collect through `ArtifactService.preflight`. Replacing or disabling a source invalidates its revision before publication.
+- #56/#58: Subscription and Manage are the two primary destinations. Deep links target the appropriate management view. AI Elements Task and Terminal and their shadcn/ui primitives are bundled with the static Dashboard.

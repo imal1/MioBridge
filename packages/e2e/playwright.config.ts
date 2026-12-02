@@ -53,12 +53,12 @@ export default defineConfig({
     {
       name: 'desktop-chromium',
       testIgnore: /responsive\.spec\.ts/,
-      use: { ...devices['Desktop Chrome'], ...(systemChrome ? { channel: 'chrome' as const } : {}) },
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, ...(systemChrome ? { channel: 'chrome' as const } : {}) },
     },
     {
       name: 'mobile-chromium',
-      testMatch: /responsive\.spec\.ts/,
-      use: { ...devices['Pixel 7'], ...(systemChrome ? { channel: 'chrome' as const } : {}) },
+      testMatch: /(?:responsive|subscription-journeys|password-auth)\.spec\.ts/,
+      use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, ...(systemChrome ? { channel: 'chrome' as const } : {}) },
     },
   ],
 });

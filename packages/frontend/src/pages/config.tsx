@@ -1,6 +1,16 @@
 import { errorMessage as displayError } from '@/lib/errorMessage'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Icon } from '@iconify/react'
+import { CircleAlert, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from 'sonner'
 import { apiService } from '@/lib/api'
 import { useConfigSchema, useEffectiveConfig, usePatchConfigValues, useRestoreConfig } from '@/lib/queries'
@@ -69,6 +79,8 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
   const [error, setError] = useState<string | null>(initialError)
   const [message, setMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [validating, setValidating] = useState(false)
+  const [issues, setIssues] = useState<Array<{ path: string; message: string }>>([])
   const [restartPending, setRestartPending] = useState(false)
   const [tab, setTab] = useState<string | null>(null)
   const live = initialConfigs === undefined
@@ -102,7 +114,7 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
 
   const groupsWithFields = GROUPS.filter(g => schema.some(f => f.path.startsWith(`${g.key}.`)))
   const activeTab = tab && groupsWithFields.some(g => g.key === tab) ? tab : groupsWithFields[0]?.key ?? 'app'
-  const tabFields = schema.filter(f => f.path.startsWith(`${activeTab}.`))
+  const loading = live && !loadError && (schemaQuery.isPending || effectiveQuery.isPending)
 
   const buildDraftDocument = useCallback(() => {
     const document = structuredClone(effective)
@@ -111,13 +123,21 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
   }, [changes, effective])
 
   const validate = useCallback(async () => {
-    setError(null); setMessage(null)
-    const response = await apiService.validateConfigSource(JSON.stringify(buildDraftDocument(), null, 2))
-    if (!response.success || !response.data?.valid) {
-      const detail = response.data?.issues.map(i => `${i.path}: ${i.message}`).join('；') || displayError(response.error, '配置校验失败')
-      setError(detail); return
+    setError(null); setMessage(null); setIssues([]); setValidating(true)
+    try {
+      const response = await apiService.validateConfigSource(JSON.stringify(buildDraftDocument(), null, 2))
+      if (!response.success || !response.data?.valid) {
+        const problems = response.data?.issues ?? []
+        setIssues(problems)
+        setError(problems.map(i => `${i.path}: ${i.message}`).join('；') || displayError(response.error, '配置校验失败'))
+        return
+      }
+      setMessage('当前草稿已通过完整 schema 校验'); toast.success('配置草稿校验通过')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '配置校验失败')
+    } finally {
+      setValidating(false)
     }
-    setMessage('当前草稿已通过完整 schema 校验'); toast.success('配置草稿校验通过')
   }, [buildDraftDocument])
 
   const save = useCallback(async () => {
@@ -134,7 +154,6 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
   }, [changes, patchConfig])
 
   const restore = async () => {
-    if (!window.confirm('恢复到上一次成功配置？当前配置会保留为 pre-restore 备份。')) return
     setError(null)
     try {
       const response = await restoreConfigMutation.mutateAsync()
@@ -143,100 +162,129 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
     } catch (caught) { setError(caught instanceof Error ? caught.message : '配置恢复失败') }
   }
 
-  const discard = () => setDraft(Object.fromEntries(schema.map(f => [f.path, inputValue(valueAt(effective, f.path), f.type)])))
+  const discard = () => {
+    setDraft(Object.fromEntries(schema.map(f => [f.path, inputValue(valueAt(effective, f.path), f.type)])))
+    setIssues([]); setError(null); setMessage(null)
+  }
+
+  function updateField(path: string, value: string) {
+    setDraft(previous => ({ ...previous, [path]: value }))
+    setIssues([]); setMessage(null); setError(null)
+  }
 
   const diffSummary = changes.map(c => `${c.path} ${JSON.stringify(c.before)} → ${JSON.stringify(c.after)}`).join(' · ')
 
   return (
     <>
-      {effectiveQuery.data?.template && <p>当前模板：{effectiveQuery.data.template}。可创建 template.user.yaml 自定义规则，升级时会保留。</p>}
       <PageHeader
         title="配置"
-        description={<>Schema 驱动的草稿、差异与单次原子保存。配置路径 <span className="signal-mono" style={{ fontSize: 11.5 }}>{configPath || '~/.config/miobridge/config.yaml'}</span></>}
+        description={<>Schema 驱动的草稿、差异与单次原子保存。配置路径 <code className="break-all">{configPath || '~/.config/miobridge/config.yaml'}</code></>}
         actions={(
-          <>
-            <button onClick={validate} className="mb-pill-btn" style={{ height: 32 }}>校验草稿</button>
-            <a href="/api/config/export" download className="mb-pill-btn" style={{ height: 32 }}>导出脱敏配置</a>
-            <button onClick={restore} className="mb-pill-btn" style={{ height: 32, color: 'var(--danger)', borderColor: 'var(--danger)' }}>恢复 last-good</button>
-          </>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={validate} disabled={validating || loading}>
+              {validating && <LoaderCircle aria-hidden="true" className="animate-spin" />}校验草稿
+            </Button>
+            <Button size="sm" variant="outline" asChild><a href="/api/config/export" download>导出脱敏配置</a></Button>
+            <Dialog>
+              <DialogTrigger asChild><Button size="sm" variant="outline" disabled={restoreConfigMutation.isPending}>恢复 last-good</Button></DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>恢复到上一次成功配置？</DialogTitle>
+                  <DialogDescription>当前配置会保留为 pre-restore 备份。</DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <DialogClose asChild><Button variant="outline">取消</Button></DialogClose>
+                  <DialogClose asChild><Button variant="destructive" onClick={restore}>确认恢复</Button></DialogClose>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
         )}
       />
 
-      {(error ?? loadError) ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 12, marginBottom: 12 }}>
-          <Icon icon="ph:warning-circle-light" className="mt-0.5 size-5 shrink-0" />
-          <div><p className="font-semibold">配置操作失败</p><p className="text-xs">{error ?? loadError}</p></div>
-        </div>
-      ) : null}
-      {message ? (
-        <div className="garden-alert garden-alert-success" style={{ borderRadius: 12, marginBottom: 12 }}>
-          <Icon icon="ph:check-circle-light" className="mt-0.5 size-5 shrink-0" />
-          <div><p className="font-semibold">配置结果</p><p className="text-xs">{message}</p></div>
-        </div>
-      ) : null}
-      {restartPending ? (
-        <div className="mb-3" style={{ padding: '9px 12px', borderRadius: 10, background: 'var(--warning-bg)', color: 'var(--warning)', fontSize: 12 }}>
-          存在待重启字段：文件已安全保存，但相关进程需重启后才会读取新路径或端口。
-        </div>
-      ) : null}
+      {effectiveQuery.data?.template && <p className="mb-3 text-sm text-muted-foreground">当前模板：{effectiveQuery.data.template}。可创建 template.user.yaml 自定义规则，升级时会保留。</p>}
+      {(error ?? loadError) && (
+        <Alert variant="destructive" className="mb-3">
+          <AlertTitle className="flex items-center gap-2"><CircleAlert aria-hidden="true" size={16} />配置操作失败</AlertTitle>
+          <AlertDescription>{error ?? loadError}</AlertDescription>
+        </Alert>
+      )}
+      {message && (
+        <Alert role="status" variant="success" className="mb-3">
+          <AlertTitle className="flex items-center gap-2"><CircleCheck aria-hidden="true" size={16} />配置结果</AlertTitle>
+          <AlertDescription>{message}</AlertDescription>
+        </Alert>
+      )}
+      {restartPending && (
+        <Alert role="status" className="mb-3">
+          <AlertTitle className="flex items-center gap-2"><TriangleAlert aria-hidden="true" size={16} />存在待重启字段</AlertTitle>
+          <AlertDescription>文件已安全保存，但相关进程需重启后才会读取新路径或端口。</AlertDescription>
+        </Alert>
+      )}
+      {groupsWithFields.length ? (
+        <Tabs value={activeTab} onValueChange={setTab}>
+          <TabsList aria-label="配置分组">
+            {groupsWithFields.map(group => <TabsTrigger key={group.key} value={group.key}>{group.label}</TabsTrigger>)}
+          </TabsList>
+          {groupsWithFields.map(group => (
+            <TabsContent key={group.key} value={group.key} className="grid gap-3 sm:grid-cols-2">
+              {schema.filter(field => field.path.startsWith(group.key + '.')).map(field => {
+                const value = draft[field.path] ?? ''
+                const changed = changes.some(change => change.path === field.path)
+                const issue = issues.find(item => item.path === field.path)
+                const id = 'config-' + field.path
+                const description = id + '-description'
+                const inputProps = { id, 'aria-describedby': description, 'aria-invalid': Boolean(issue) }
+                return (
+                  <Card key={field.path} role="group">
+                    <CardContent className="space-y-2 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <Label htmlFor={id} className="break-all font-mono">{field.path}</Label>
+                        <Badge variant={changed ? 'default' : 'secondary'} className="shrink-0">
+                          {changed ? '已修改' : field.restartRequired ? '需重启' : '可热应用'}
+                        </Badge>
+                      </div>
+                      {field.type === 'boolean' ? (
+                        <div className="flex items-center gap-2">
+                          <Checkbox {...inputProps} aria-label={field.path} checked={value === 'true'} onCheckedChange={checked => updateField(field.path, String(checked === true))} />
+                          <Label htmlFor={id}>启用</Label>
+                        </div>
+                      ) : field.allowed ? (
+                        <Select {...inputProps} value={value} onChange={event => updateField(field.path, event.target.value)}>
+                          {field.allowed.map(option => <option key={option} value={option}>{option}</option>)}
+                        </Select>
+                      ) : (
+                        <Input {...inputProps} type={field.type === 'number' ? 'number' : 'text'}
+                          min={field.minimum} max={field.maximum} value={value}
+                          placeholder={field.type.endsWith('[]') ? '用逗号分隔多个值' : '未设置'}
+                          onChange={event => updateField(field.path, event.target.value)} className="font-mono" />
+                      )}
+                      <div id={description} className="break-all text-xs text-muted-foreground">
+                        {issue && <p className="text-destructive">{issue.message}</p>}
+                        <p>生效：{JSON.stringify(valueAt(effective, field.path)) ?? '未设置'}</p>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )
+              })}
+            </TabsContent>
+          ))}
+        </Tabs>
+      ) : !loadError && (
+        <Card><CardContent role="status" className="p-5 text-center text-sm text-muted-foreground">{loading ? '正在加载配置…' : '该分组暂无可编辑字段。'}</CardContent></Card>
+      )}
 
-      <div className="mb-3 flex gap-1" style={{ borderBottom: '1px solid var(--border)' }}>
-        {groupsWithFields.map(g => {
-          const active = activeTab === g.key
-          return (
-            <button key={g.key} onClick={() => setTab(g.key)} style={{ height: 32, padding: '0 12px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, color: active ? 'var(--primary)' : 'var(--muted-foreground)', borderBottom: `2px solid ${active ? 'var(--primary)' : 'transparent'}`, marginBottom: -1 }}>{g.label}</button>
-          )
-        })}
-      </div>
-
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        {tabFields.map(field => {
-          const value = draft[field.path] ?? ''
-          const changed = changes.some(c => c.path === field.path)
-          const tag = changed ? '已修改' : field.restartRequired ? '需重启' : '可热应用'
-          const tagBg = changed ? 'var(--warning-bg)' : field.restartRequired ? 'var(--card2)' : 'var(--success-bg)'
-          const tagColor = changed ? 'var(--warning)' : field.restartRequired ? 'var(--muted-foreground)' : 'var(--primary)'
-          return (
-            <div key={field.path} className="mb-card" style={{ padding: '12px 14px', borderRadius: 12 }}>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="signal-mono" style={{ fontSize: 11.5, fontWeight: 600 }}>{field.path}</span>
-                <span style={{ display: 'inline-flex', padding: '1px 8px', borderRadius: 99, fontSize: 10, fontWeight: 700, background: tagBg, color: tagColor }}>{tag}</span>
-              </div>
-              {field.type === 'boolean' ? (
-                <label className="flex items-center gap-2" style={{ fontSize: 12 }}>
-                  <input type="checkbox" aria-label={field.path} checked={value === 'true'} onChange={e => setDraft(p => ({ ...p, [field.path]: String(e.target.checked) }))} />启用
-                </label>
-              ) : field.allowed ? (
-                <select aria-label={field.path} value={value} onChange={e => setDraft(p => ({ ...p, [field.path]: e.target.value }))} className="signal-mono" style={{ width: '100%', height: 30, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--card2)', color: 'var(--foreground)', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }}>
-                  {field.allowed.map(o => <option key={o} value={o}>{o}</option>)}
-                </select>
-              ) : (
-                <input
-                  aria-label={field.path}
-                  type={field.type === 'number' ? 'number' : 'text'}
-                  min={field.minimum} max={field.maximum} value={value}
-                  placeholder={field.type.endsWith('[]') ? '用逗号分隔多个值' : '未设置'}
-                  onChange={e => setDraft(p => ({ ...p, [field.path]: e.target.value }))}
-                  className="signal-mono"
-                  style={{ width: '100%', height: 30, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--card2)', color: 'var(--foreground)', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }}
-                />
-              )}
-              <p style={{ margin: '5px 0 0', fontSize: 10.5, color: 'var(--muted-foreground)' }}>生效：{JSON.stringify(valueAt(effective, field.path)) ?? '未设置'}</p>
+      {dirty && (
+        <Card className="mt-4">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <p className="min-w-0 break-words text-sm"><strong>{changes.length} 个待保存差异</strong><span className="text-muted-foreground"> — {diffSummary}</span></p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={discard}>放弃草稿</Button>
+              <Button size="sm" onClick={save} disabled={saving}>原子保存全部差异</Button>
             </div>
-          )
-        })}
-        {tabFields.length === 0 ? <p style={{ gridColumn: 'span 2', padding: 20, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>该分组暂无可编辑字段。</p> : null}
-      </div>
-
-      {dirty ? (
-        <div className="mb-card mt-[14px] flex items-center justify-between gap-2.5" style={{ padding: '11px 16px' }}>
-          <p style={{ margin: 0, fontSize: 12.5 }}><strong>{changes.length} 个待保存差异</strong><span style={{ color: 'var(--muted-foreground)' }}> — {diffSummary}</span></p>
-          <div className="flex gap-2">
-            <button onClick={discard} className="mb-pill-btn" style={{ height: 30, fontSize: 11.5 }}>放弃草稿</button>
-            <button onClick={save} disabled={saving} className="mb-pill-btn primary" style={{ height: 30, fontSize: 11.5 }}>原子保存全部差异</button>
-          </div>
-        </div>
-      ) : null}
+          </CardContent>
+        </Card>
+      )}
     </>
   )
 }

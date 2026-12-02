@@ -25,6 +25,8 @@ Xray, or V2Ray. Pass `--no-local-node` to skip the local node and Agent. It does
 not clone or build the source tree. Runtime files live under
 `~/.config/miobridge/`.
 
+On the server, run `miobridge auth init` and enter the administrator username and password at the prompts. Open the Dashboard over HTTPS and sign in with that account. For an existing token-only installation, run `miobridge upgrade` first. Keep any Nginx Basic Auth in place until you have signed in and opened a protected page. [Upgrade and proxy cutover](docs/CLI.md#upgrading-a-dashboard-behind-nginx)
+
 ## CLI
 
 ```bash
@@ -174,6 +176,12 @@ During aggregation, raw URLs keep their original names. Names used for the
 Clash subscription are prefixed with the child node's `location`. If multiple
 sources still produce the same name, MioBridge appends the source URL in
 brackets so every generated proxy name remains unique.
+
+### External subscription sources
+
+Open **管理 → 外部订阅源** (Manage → External sources), add an upstream HTTP(S) URL, then generate the subscription. MioBridge accepts plain node links, Base64 subscriptions and the `proxies` list in Clash YAML. Both manual and scheduled generation collect enabled sources. The source list shows the last successful refresh, node count and whether generation reused cached nodes.
+
+On **订阅** (Subscription), choose the format your client needs and copy the MioBridge URL. After disabling or deleting an upstream, generate again to remove nodes unique to that source from the published files.
 
 ### Subscription endpoint: domain, SNI, and certificate verification
 

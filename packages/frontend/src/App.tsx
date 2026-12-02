@@ -11,6 +11,10 @@ import AppLayout from './components/layout/AppLayout';
 
 const WelcomeGuide = lazy(() => import('./components/WelcomeGuide'));
 const ConvertModal = lazy(() => import('./components/ConvertModal'));
+const SubscriptionHome = lazy(() => import('./pages/subscription-home'));
+const ManagePage = lazy(() => import('./pages/manage'));
+const ExternalSources = lazy(() => import('./components/ExternalSources'));
+const PolicyPage = lazy(() => import('./pages/policy'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const ConfigPage = lazy(() => import('./pages/config'));
 const NodesPage = lazy(() => import('./pages/nodes'));
@@ -56,19 +60,26 @@ function AnimatedRoutes() {
           <Suspense fallback={<PageLoader />}>
             <Routes location={location}>
               <Route path="/help" element={<WelcomeGuide reopen />} />
-              <Route path="/" element={<Dashboard />} />
+              <Route path="/" element={<SubscriptionHome />} />
+              <Route path="/manage" element={<ManagePage />} />
+              <Route path="/sources" element={<ExternalSources />} />
+              <Route path="/manage/jobs" element={<SubscriptionPage />} />
+              <Route path="/manage/policy" element={<PolicyPage />} />
+              <Route path="/manage/status" element={<Dashboard />} />
               <Route path="/config" element={<ConfigPage />} />
               <Route path="/nodes" element={<NodesPage />} />
+              <Route path="/nodes/:nodeId" element={<NodesPage />} />
               <Route path="/logs" element={<LogsPage />} />
-              <Route path="/subscription" element={<SubscriptionPage />} />
+              <Route path="/subscription" element={<SubscriptionHome />} />
               <Route path="/api-docs" element={<ApiDocsPage />} />
-              {/* 重设计合并旧页面：部署/Agent/运行时并入节点，衍生输出并入总览，订阅状态并入订阅。 */}
-              <Route path="/deploy" element={<Navigate replace to="/nodes" />} />
-              <Route path="/agents" element={<Navigate replace to="/nodes" />} />
-              <Route path="/runtimes" element={<Navigate replace to="/nodes" />} />
+              {(['deploy', 'agents', 'runtimes'] as const).map((path) => {
+                const params = new URLSearchParams(location.search);
+                params.set('tab', { deploy: 'deploy', agents: 'agent', runtimes: 'runtime' }[path]);
+                return <Route key={path} path={`/${path}`} element={<Navigate replace to={`/nodes?${params}`} />} />;
+              })}
               <Route path="/outputs" element={<Navigate replace to="/" />} />
               <Route path="/subscription-status" element={<Navigate replace to="/subscription" />} />
-              <Route path="/actions" element={<Navigate replace to="/subscription" />} />
+              <Route path="/actions" element={<Navigate replace to="/manage/jobs" />} />
               <Route path="*" element={<Navigate replace to="/" />} />
             </Routes>
           </Suspense>

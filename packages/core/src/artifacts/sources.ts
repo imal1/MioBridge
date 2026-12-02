@@ -1,9 +1,10 @@
 import type { KernelType } from '../kernels/types.js';
+import { MihomoAdapter } from '../kernels/mihomoAdapter.js';
 import { proxyUrlProtocol } from '../nodes/nodeProxy.js';
 import type { NodeProxyConfig } from '../nodes/types.js';
 
 export interface CollectedProxySource {
-  url: string; kernel: KernelType; nodeId: string; location: string;
+  url: string; kernel: KernelType | 'external'; nodeId: string; location: string;
   /** 来源所属节点的订阅出口设置；由收集方附带，生成产物时统一应用。 */
   proxy?: NodeProxyConfig;
 }
@@ -69,16 +70,41 @@ export function applyNodeDisplayNames(sources: readonly CollectedProxySource[]):
   });
 }
 
-function render(named: NamedSource[]): string {
+function assignNames(named: NamedSource[]): CollectedProxySource[] {
   const used = new Set<string>();
+  const nextSuffix = new Map<string, number>();
   return named.map(item => {
     const base = item.baseName || `${item.source.location || '代理节点'} ${item.protocol}`;
     let name = base;
-    let suffix = 2;
+    let suffix = nextSuffix.get(base) ?? 2;
     while (used.has(name)) name = `${base} ${suffix++}`;
+    nextSuffix.set(base, suffix);
     used.add(name);
-    return rewrite(item, name);
-  }).join('\n');
+    return { ...item.source, url: rewrite(item, name) };
+  });
+}
+
+/** Use the same final links in raw, Base64 and the local Clash template. */
+export function mergeSubscriptionSources(candidates: CollectedProxySource[], warnings: string[]): CollectedProxySource[] {
+  if (!candidates.some(source => source.kernel === 'external')) return applyNodeDisplayNames(dedupeProxySources(candidates));
+  const seen = new Set<string>();
+  const distinct = candidates.filter(source => {
+    const parsed = MihomoAdapter.parseProxyUri(source.url);
+    if (!parsed) {
+      warnings.push(`节点 ${source.nodeId} 有无法转换的代理，已跳过`);
+      return false;
+    }
+    const { name, ...connection } = parsed;
+    const identity = JSON.stringify(connection);
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+  return assignNames(applyNodeDisplayNames(distinct).map(readSource));
+}
+
+function render(named: NamedSource[]): string {
+  return assignNames(named).map(source => source.url).join('\n');
 }
 
 export function buildClashSubscription(sources: readonly CollectedProxySource[]): string {

@@ -31,8 +31,10 @@
     "bun": ">=1.0.0"
   },
   "dependencies": {
-    "yaml": "^2.8.1",
     "croner": "9.1.0",
-    "qrcode-generator": "2.0.4"
+    "ipaddr.js": "^2.4.0",
+    "qrcode-generator": "2.0.4",
+    "undici": "^6",
+    "yaml": "^2.8.1"
   }
 }

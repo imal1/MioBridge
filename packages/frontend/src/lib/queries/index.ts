@@ -1,9 +1,10 @@
 import { useQuery, type UseQueryOptions } from '@tanstack/react-query'
 import { apiService } from '@/lib/api'
+import { subscriptionErrorMessage } from '@/lib/errorMessage'
 import { queryKeys } from './keys'
 import type {
   ArtifactState, ClusterStatus, ComponentDeployStatus, ComponentState,
-  MetricsSnapshot, MetricsSummary, SubscriptionJob, SubscriptionPolicy, SubscriptionPreflight,
+  MetricsSnapshot, MetricsSummary, SubscriptionJob, SubscriptionPolicy, SubscriptionPreflight, SubscriptionSource,
 } from '@/lib/types'
 
 // 服务端统一返回 { success, data, error }。data 缺失或 success:false 时抛错，
@@ -64,6 +65,17 @@ export function useComponentDeployments(nodeIds?: string[], options?: Extra<Reco
   return useQuery({
     queryKey: queryKeys.componentDeployments(nodeIds),
     queryFn: async () => unwrap(await apiService.getComponentDeployments(nodeIds)).deployments,
+    ...options,
+  })
+}
+
+export function useSubscriptionSources(options?: Extra<SubscriptionSource[]>) {
+  return useQuery({
+    queryKey: queryKeys.subscriptionSources,
+    queryFn: async () => {
+      try { return unwrap(await apiService.getSubscriptionSources()).sources }
+      catch (error) { throw new Error(subscriptionErrorMessage(error, '无法读取外部订阅源')) }
+    },
     ...options,
   })
 }

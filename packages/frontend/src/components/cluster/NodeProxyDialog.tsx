@@ -62,7 +62,7 @@ export function NodeProxyDialog({ open, nodeName, host, proxy, submitting = fals
 
   return (
     <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !submitting) onCancel(); }}>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>订阅出口设置</DialogTitle>
           <DialogDescription>
@@ -80,8 +80,8 @@ export function NodeProxyDialog({ open, nodeName, host, proxy, submitting = fals
             <Input id="proxy-sni" value={sni} placeholder="留空沿用内核上报值；Reality 与非 TLS 协议不受影响" onChange={event => setSni(event.target.value)} />
           </div>
           <div className="grid gap-2">
-            <span className="text-sm font-medium">证书校验</span>
-            <div className="flex flex-wrap gap-2">
+            <span id="proxy-verify-label" className="text-sm font-medium">证书校验</span>
+            <div role="group" aria-labelledby="proxy-verify-label" className="flex flex-wrap gap-2">
               {VERIFY_OPTIONS.map(option => (
                 <Button key={option.value || 'inherit'} type="button" size="sm" variant={certVerify === option.value ? 'default' : 'outline'} aria-pressed={certVerify === option.value} onClick={() => setCertVerify(option.value)}>{option.label}</Button>
               ))}
@@ -89,8 +89,8 @@ export function NodeProxyDialog({ open, nodeName, host, proxy, submitting = fals
             <p className="text-xs text-muted-foreground">{VERIFY_OPTIONS.find(option => option.value === certVerify)?.hint}</p>
           </div>
           <div className="grid gap-2">
-            <span className="text-sm font-medium">生效协议</span>
-            <div className="flex flex-wrap gap-2">
+            <span id="proxy-protocols-label" className="text-sm font-medium">生效协议</span>
+            <div role="group" aria-labelledby="proxy-protocols-label" className="flex flex-wrap gap-2">
               {NODE_PROXY_PROTOCOLS.map(protocol => (
                 <Button key={protocol} type="button" size="sm" variant={protocols.has(protocol) ? 'default' : 'outline'} aria-pressed={protocols.has(protocol)} onClick={() => toggleProtocol(protocol)}>{PROTOCOL_LABELS[protocol]}</Button>
               ))}

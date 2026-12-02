@@ -13,7 +13,11 @@
 ```bash
 curl -fsSL https://raw.githubusercontent.com/imal1/MioBridge/main/scripts/install.sh | bash
 miobridge --version
+miobridge auth init
+miobridge dashboard url
 ```
+
+使用运行 Dashboard 的系统用户执行 `auth init`，按提示输入管理员用户名和密码，然后通过 HTTPS 打开控制台登录。如需恢复访问，在同一系统用户下运行 `miobridge auth reset-password`，输入用户名和新密码。旧密码和已有浏览器会话随即失效。
 
 安装器把 `x86_64`/`amd64` 映射到 `linux-x64`，把 `aarch64`/`arm64` 映射到
 `linux-arm64`；从同一 GitHub Release 下载版本化压缩包和 `SHA256SUMS`，校验
@@ -39,6 +43,8 @@ sh install.sh --version 1.0.0 \
 ```bash
 miobridge upgrade
 ```
+
+只有令牌的旧安装升级后运行 `miobridge auth init`。已有 Bearer 客户端和订阅链接可以继续使用。仍有 Nginx Basic Auth 的站点先保留旧认证，验证应用登录、管理接口和 HTTPS，再切换站点配置。[切换与回退步骤](DEPLOYMENT.md#从旧-nginx-basic-auth-升级)
 
 ## 无头命令与保留数据
 
@@ -183,4 +189,4 @@ miobridge doctor
 
 `nodes diagnose` and `nodes repair` accept a full ID, a unique ID prefix or a unique server name.
 `LANG=zh_CN.UTF-8 miobridge --help` displays Chinese help; `LC_ALL` takes precedence.
-Token rotation invalidates existing sessions or subscription URLs. Keep `auth show` output private.
+浏览器向 `POST /api/auth/login` 提交包含 `username` 和 `password` 的 JSON。登录后会话有效期为 24 小时，Cookie 带 HttpOnly、SameSite=Strict，在 HTTPS 下带 Secure。自动化仍可用 `Authorization: Bearer <管理员令牌>`，或向同一登录端点提交 `{"token":"<管理员令牌>"}`。`miobridge auth show` 的输出含私密令牌。轮换管理员令牌会使已有浏览器会话失效，轮换订阅令牌后需更新客户端地址。

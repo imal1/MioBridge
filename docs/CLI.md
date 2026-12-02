@@ -14,7 +14,11 @@ The only server-side shell entrypoint is the bootstrap installer:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/imal1/MioBridge/main/scripts/install.sh | bash
 miobridge --version
+miobridge auth init
+miobridge dashboard url
 ```
+
+As the Dashboard service user, enter the single administrator's username and password at the `auth init` prompts. Open the Dashboard's HTTPS address in your browser and sign in. To recover access later, run `miobridge auth reset-password` as the same user and enter the username and new password. The old password and existing browser sessions expire immediately.
 
 The installer selects `linux-x64` for `x86_64`/`amd64` and `linux-arm64` for
 `aarch64`/`arm64`, downloads the versioned archive and `SHA256SUMS` from its
@@ -43,6 +47,23 @@ previous CLI and dashboard. After bootstrap, upgrade both through the binary:
 ```bash
 miobridge upgrade
 ```
+
+### Upgrading a Dashboard behind Nginx
+
+1. Keep the site's legacy Basic Auth active through the upgrade. For a token-only installation, run `miobridge auth init` on the server. Existing Bearer clients and subscription links continue to work.
+2. Back up the active Dashboard site configuration outside Nginx's include directories and retain the password file. Make sure the HTTPS site proxies the Dashboard, including `/api/`. In its `location /`, use the following directives with the actual Dashboard port. The server accepts `X-Forwarded-Proto` only from a loopback peer.
+
+   ```nginx
+   proxy_pass http://127.0.0.1:3000;
+   proxy_set_header Host $http_host;
+   proxy_set_header X-Forwarded-Proto $scheme;
+   ```
+
+3. While Basic Auth is still active, pass its prompt, sign in with the MioBridge account and confirm `/api/status` returns 200 in that browser. An anonymous request directly to `http://127.0.0.1:3000/api/status` must return 401. If the old site serves a temporary page, point it at the Dashboard under the existing Basic Auth before checking login. Test and reload the site configuration after any change.
+4. Remove `auth_basic` and `auth_basic_user_file` from the Dashboard location. If it inherits Basic Auth, use `auth_basic off;` there. Keep TLS, proxy headers and other sites' access rules. Run `nginx -t` and reload the site's Nginx instance only if the test succeeds.
+5. In a fresh private window, the HTTPS address must open the MioBridge username/password form. A fresh client must receive 200 for `/` and a JSON 401 for `/api/status`, both without `WWW-Authenticate`. Sign in again and check `/api/status` for 200. To roll back, restore the saved site configuration, test and reload the same instance, then verify the anonymous HTTPS request to `/` gets 401 with `WWW-Authenticate: Basic` again.
+
+[Repeat the cutover in an isolated Nginx instance](testing/nginx-dashboard-auth.md)
 
 ## Headless commands and retained data
 
@@ -195,4 +216,4 @@ miobridge doctor
 
 `nodes diagnose` and `nodes repair` accept a full ID, a unique ID prefix or a unique server name.
 `LANG=zh_CN.UTF-8 miobridge --help` displays Chinese help; `LC_ALL` takes precedence.
-Token rotation invalidates existing sessions or subscription URLs. Keep `auth show` output private.
+The browser signs in with `POST /api/auth/login` and a JSON body containing `username` and `password`. A successful login issues a 24-hour HttpOnly, SameSite=Strict session cookie marked Secure over HTTPS. Automation can still use `Authorization: Bearer <admin-token>` or post `{"token":"<admin-token>"}` to the same login endpoint. `miobridge auth show` prints private tokens. Rotating the administrator token invalidates browser sessions. Rotating the separate subscription token requires updating client URLs.

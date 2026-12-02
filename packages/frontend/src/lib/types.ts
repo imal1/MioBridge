@@ -177,6 +177,21 @@ export interface ComponentState {
   error?: string;
 }
 
+export interface SubscriptionSource {
+  id: string;
+  name: string;
+  enabled: boolean;
+  maskedUrl: string;
+  status: 'pending' | 'success' | 'cached' | 'failed' | 'disabled';
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  nodeCount: number;
+  usedCache: boolean;
+  error: string | null;
+  skippedCount: number;
+  skipReasons: { reason: string; count: number }[];
+}
+
 export interface SubscriptionPreflight {
   ready: boolean;
   sourcesTotal: number;
@@ -186,6 +201,7 @@ export interface SubscriptionPreflight {
 }
 
 export interface SubscriptionJob {
+  externalSources?: SubscriptionSource[];
   diff?: { added: string[]; removed: string[] }
   id: string;
   status: 'queued' | 'running' | 'succeeded' | 'partial' | 'failed' | 'blocked';

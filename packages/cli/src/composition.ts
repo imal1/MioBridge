@@ -39,6 +39,7 @@ export interface NodeCoreOptions {
   readonly metadata?: { readonly version: string; readonly gitCommit?: string; readonly buildTime?: string };
   readonly local?: LocalSourceCollector;
   readonly remote?: RemoteSourceCollector;
+  readonly fetchExternalSubscription?: (url: string) => Promise<string>;
   readonly mihomo?: ClashConverter & StatusKernel;
   readonly uptime?: () => number;
 }
@@ -137,6 +138,7 @@ export function createNodeCore(options: NodeCoreOptions = {}): NodeCoreCompositi
       isAvailable: async () => !await repository.isLocalNodeConfigured() && local.isAvailable(),
       extractNodeUrls: () => local.extractNodeUrls(),
     }, remote, mihomo,
+    ...(options.fetchExternalSubscription ? { fetchExternalSubscription: options.fetchExternalSubscription } : {}),
     async localNodeProxy() {
       return (await repository.list({ enabledOnly: false })).find(node => node.id === LOCAL_NODE_ID)?.proxy;
     },

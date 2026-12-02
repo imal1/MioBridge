@@ -1,15 +1,10 @@
 /**
  * Node profiles, SSH preflight and the deployment contract.
  *
- * The standalone /deploy page is gone: 部署 is now a tab on the node detail
- * panel, which only exists once a node row is selected. Every UI flow therefore
- * selects the node first (see `openTab`). Deployment tasks render as table rows
- * under 部署任务 instead of `<article>` cards, with 取消 / 重试 / 日志 controls.
+ * Node names link to dedicated detail pages. Deployment tasks are scoped to
+ * the selected node there and shown across nodes at /nodes?tab=deploy.
  *
- * Three affordances the redesign removed kept their server behaviour, so those
- * tests now drive the endpoint directly instead of being deleted along with the
- * button: the 先卸载再删除 guard, the manual-install YAML download, and the
- * deployment event timeline (streamed but no longer rendered).
+ * The API checks cover deletion guards, manual installation YAML and event ordering.
  */
 import type { APIRequestContext, Locator, Page, Request } from '@playwright/test'
 import { expect, test } from '../../fixtures/e2e.js'
@@ -131,34 +126,20 @@ function expectNoSensitiveFields(value: unknown): void {
   }
 }
 
-/** 详情面板是把节点名当作 heading 的那张卡片；节点表格里节点名只是纯文本。 */
-function detailPanel(page: Page, name: string): Locator {
-  return page.locator('.mb-card').filter({ has: page.getByRole('heading', { name, exact: true }) })
+function nodeLink(page: Page, name: string): Locator {
+  return page.getByRole('link', { name, exact: true })
 }
 
-function nodeRow(page: Page, name: string): Locator {
-  return page.locator('tbody tr').filter({ hasText: name }).first()
-}
-
-/** 部署/Agent/运行时都是详情标签页，只在选中节点行后存在。 */
 async function openTab(page: Page, name: string, tab: DetailTab): Promise<Locator> {
-  const panel = detailPanel(page, name)
-  // 先等表格行出现：行渲染出来说明集群数据已到，面板要开也已经在同一次渲染里开了。
-  // 少了这一步就会抢跑——面板还没渲染时判定为未选中，去点一个已经选中的行，
-  // 而点击是切换语义，等于把面板收起来。
-  await expect(nodeRow(page, name)).toBeVisible()
-  if (!(await panel.isVisible())) await nodeRow(page, name).click()
-  await expect(panel).toBeVisible()
-  await panel.getByRole('button', { name: tab, exact: true }).click()
-  return panel
-}
-
-function taskTable(page: Page): Locator {
-  return page.locator('section.mb-card').filter({ has: page.getByRole('heading', { name: '部署任务', exact: true }) })
+  const detail = page.getByRole('main')
+  await expect(detail.getByRole('heading', { name, exact: true })).toBeVisible()
+  await expect(detail.getByRole('table', { name: '服务器列表' })).toHaveCount(0)
+  await detail.getByRole('tab', { name: tab, exact: true }).click()
+  return detail
 }
 
 function taskRow(page: Page, label: string): Locator {
-  return taskTable(page).locator('tbody tr').filter({ hasText: label }).first()
+  return page.getByRole('table', { name: '部署任务' }).getByRole('row').filter({ hasText: label })
 }
 
 async function fillPasswordNodeForm(page: Page, input: {
@@ -175,12 +156,15 @@ async function fillPasswordNodeForm(page: Page, input: {
 }
 
 async function expectCompletePreflight(page: Page): Promise<void> {
-  // 必须限定在预检结果面板内：'SSH 认证' 同时是表单里的认证方式标签，
-  // 不限定范围会同时命中表单标签与预检结果行。
-  const panel = page.locator('div').filter({ hasText: /^SSH 预检结果/ }).first()
-  await expect(panel.getByText('全部通过', { exact: true })).toBeVisible()
-  for (const label of PREFLIGHT_CHECKS) await expect(panel.getByText(label, { exact: true })).toBeVisible()
-  await expect(panel.getByText('主机指纹：')).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: '添加服务器' })
+  await expect(dialog.getByText('全部通过', { exact: true })).toBeVisible()
+  const trigger = dialog.getByRole('button', { name: 'SSH 预检结果' })
+  if (await trigger.getAttribute('aria-expanded') === 'false') await trigger.click()
+  const resultsId = await trigger.getAttribute('aria-controls')
+  expect(resultsId).toBeTruthy()
+  const results = dialog.locator(`[id="${resultsId}"]`)
+  for (const label of PREFLIGHT_CHECKS) await expect(results.getByText(label, { exact: true })).toBeVisible()
+  await expect(dialog.getByText('主机指纹：')).toBeVisible()
 }
 
 async function createPasswordNode(page: Page, input: {
@@ -363,7 +347,7 @@ test.describe('E02 — 添加服务器与 SSH 预检', () => {
     const createResponse = page.waitForResponse(response =>
       response.request().method() === 'POST' && pathname(response.url()) === '/api/cluster/nodes')
     await page.getByRole('checkbox', { name: '自动安装 Agent、识别协议内核并更新订阅' }).uncheck()
-  await page.getByRole('button', { name: '确认指纹并保存服务器' }).click()
+    await page.getByRole('button', { name: '确认指纹并保存服务器' }).click()
     const response = await createResponse
     expect(response.status()).toBeGreaterThanOrEqual(400)
     expect(await response.json()).toMatchObject({ success: false, error: expect.stringMatching(/主机.*存在/) })
@@ -426,16 +410,20 @@ test.describe('E03 — 服务器档案管理', () => {
       tags: 'e2e, before-edit',
     })
 
+    await page.goto('/nodes')
     const search = page.getByLabel('搜索服务器')
     await search.fill('不存在的节点')
     await expect(page.getByText('没有匹配的服务器。')).toBeVisible()
     await search.fill('E2E 管理节点')
-    await expect(nodeRow(page, 'E2E 管理节点')).toBeVisible()
+    const link = nodeLink(page, 'E2E 管理节点')
+    await expect(link).toBeVisible()
+    await expect(page.getByRole('table', { name: '部署任务' })).toHaveCount(0)
     await page.getByLabel('筛选服务器').selectOption('enabled')
-    await expect(nodeRow(page, 'E2E 管理节点')).toBeVisible()
-
-    // 创建成功后新节点已被选中并停在部署标签页，档案操作在概览标签页。
-    let panel = await openTab(page, 'E2E 管理节点', '概览')
+    const detailPath = `/nodes/${encodeURIComponent(created.id)}`
+    await expect(link).toHaveAttribute('href', detailPath)
+    await link.click()
+    await expect(page).toHaveURL(detailPath)
+    const panel = await openTab(page, 'E2E 管理节点', '概览')
     await panel.getByRole('button', { name: '编辑档案' }).click()
     const editor = page.getByRole('dialog', { name: '编辑服务器档案' })
     await editor.getByLabel('名称', { exact: true }).fill('E2E 管理节点（已编辑）')
@@ -452,31 +440,32 @@ test.describe('E03 — 服务器档案管理', () => {
       location: 'LAB-UPDATED',
     })
     await expect(editor).toBeHidden()
-    await expect(nodeRow(page, 'E2E 管理节点（已编辑）')).toBeVisible()
+    await expect(panel.getByRole('heading', { name: 'E2E 管理节点（已编辑）', exact: true })).toBeVisible()
 
     const editedState = fixtureSnapshot(await snapshot())
     const editedNode = remoteNode(editedState, node => nodeId(node) === created.id)
     expect(editedNode.sshHostKey ?? editedNode.ssh?.hostKey ?? '').toBe('')
 
-    panel = detailPanel(page, 'E2E 管理节点（已编辑）')
-    await page.getByLabel('筛选服务器').selectOption('all')
     const pauseRequest = page.waitForRequest(request =>
       request.method() === 'PATCH' && pathname(request.url()) === '/api/cluster/nodes')
     await panel.getByRole('button', { name: '暂停纳管' }).click()
     expect((await pauseRequest).postDataJSON()).toMatchObject({ nodeId: created.id, enabled: false })
     await expect(panel.getByText('已暂停', { exact: true })).toBeVisible()
+    await page.goto('/nodes')
     await page.getByLabel('筛选服务器').selectOption('disabled')
-    await expect(nodeRow(page, 'E2E 管理节点（已编辑）')).toBeVisible()
-
-    await page.getByLabel('筛选服务器').selectOption('all')
+    const editedLink = nodeLink(page, 'E2E 管理节点（已编辑）')
+    await expect(editedLink).toHaveAttribute('href', detailPath)
+    await editedLink.click()
+    await openTab(page, 'E2E 管理节点（已编辑）', '概览')
     await panel.getByRole('button', { name: '启用纳管' }).click()
     await expect(panel.getByText('纳管中', { exact: true })).toBeVisible()
-    page.once('dialog', dialog => dialog.accept())
     const deleteRequest = page.waitForRequest(request =>
       request.method() === 'DELETE' && pathname(request.url()) === '/api/cluster/nodes')
-    await panel.getByRole('button', { name: '删除' }).click()
+    await panel.getByRole('button', { name: '删除', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '确认删除', exact: true }).click()
     expect((await deleteRequest).postDataJSON()).toMatchObject({ nodeId: created.id, force: false })
-    await expect(page.getByText('E2E 管理节点（已编辑）', { exact: true })).toHaveCount(0)
+    await expect(page.getByLabel('搜索服务器')).toBeVisible()
+    await expect(editedLink).toHaveCount(0)
   })
 
   test('已安装 Agent 的节点必须先卸载才能删除', async ({ request, snapshot }) => {
@@ -501,7 +490,7 @@ test.describe('E03 — 服务器档案管理', () => {
     const target = remoteNode(state)
 
     await page.goto('/nodes')
-    await page.getByLabel('搜索服务器').fill(target.name)
+    await nodeLink(page, target.name).click()
     const panel = await openTab(page, target.name, '概览')
     await panel.getByRole('button', { name: '编辑档案' }).click()
     const editor = page.getByRole('dialog', { name: '编辑服务器档案' })
@@ -519,7 +508,7 @@ test.describe('E03 — 服务器档案管理', () => {
     const target = remoteNode(fixtureSnapshot(await snapshot()))
 
     await page.goto('/nodes')
-    await page.getByLabel('搜索服务器').fill(target.name)
+    await nodeLink(page, target.name).click()
     const panel = await openTab(page, target.name, '概览')
     await expect(panel.getByText('沿用内核上报值')).toBeVisible()
     await panel.getByRole('button', { name: '订阅出口', exact: true }).click()
@@ -564,7 +553,6 @@ test.describe('E03 — 服务器档案管理', () => {
 
     // 刷新后回显已保存的值；全部清空即恢复为沿用内核上报值。
     await page.reload()
-    await page.getByLabel('搜索服务器').fill(target.name)
     const reopened = await openTab(page, target.name, '概览')
     await reopened.getByRole('button', { name: '订阅出口', exact: true }).click()
     await expect(dialog.getByLabel('连接域名', { exact: true })).toHaveValue('proxy.e2e.example')
@@ -598,7 +586,7 @@ test.describe('E03 — 服务器档案管理', () => {
     })
 
     await page.goto('/nodes')
-    await page.getByLabel('搜索服务器').fill(local.name)
+    await nodeLink(page, local.name).click()
     const panel = await openTab(page, local.name, '概览')
     await panel.getByRole('button', { name: '编辑档案' }).click()
     const editor = page.getByRole('dialog', { name: '编辑服务器档案' })
@@ -627,7 +615,7 @@ test.describe('E03 — 服务器档案管理', () => {
     expect(created.ok()).toBeTruthy()
 
     await page.goto('/nodes')
-    await page.getByLabel('搜索服务器').fill('E2E 私钥节点')
+    await nodeLink(page, 'E2E 私钥节点').click()
     const panel = await openTab(page, 'E2E 私钥节点', '概览')
     await panel.getByRole('button', { name: '编辑档案' }).click()
     const editor = page.getByRole('dialog', { name: '编辑服务器档案' })
@@ -658,7 +646,7 @@ test.describe('E03 — 服务器档案管理', () => {
     }, { times: 1 })
 
     await page.goto('/nodes')
-    await page.getByLabel('搜索服务器').fill(target.name)
+    await nodeLink(page, target.name).click()
     const panel = await openTab(page, target.name, '概览')
     const updateResponse = page.waitForResponse(response =>
       response.request().method() === 'PATCH' && pathname(response.url()) === '/api/cluster/nodes')
@@ -783,7 +771,7 @@ test.describe('E04 — 五组件 × 五操作部署 API contract', () => {
     expect(tasks(fixtureSnapshot(await snapshot()))).toEqual(tasks(before))
   })
 
-  test('同组件并发与 Agent 卸载互斥均拒绝第二个任务', async ({ request, control, snapshot }) => {
+  test('同组件并发与 Agent 卸载互斥均拒绝第二个任务', async ({ page, request, control, snapshot }) => {
     await control({ deploymentHoldAt: 'queued' })
     const before = fixtureSnapshot(await snapshot())
     const empty = remoteNode(before, node => node.agent?.deployed !== true)
@@ -822,6 +810,17 @@ test.describe('E04 — 五组件 × 五操作部署 API contract', () => {
     const after = fixtureSnapshot(await snapshot())
     expect(tasks(after)).toHaveLength(tasks(before).length + 2)
     expect(tasks(after).filter(task => task.status === 'pending' && task.step === 'queued')).toHaveLength(2)
+
+    await page.goto(`/nodes?node=${encodeURIComponent(nodeId(empty))}`)
+    await openTab(page, empty.name, '部署')
+    const agentTask = taskRow(page, `${empty.name} · agent`)
+    const kernelTask = taskRow(page, `${ready.name} · sing-box`)
+    await expect(agentTask).toBeVisible()
+    await expect(kernelTask).toHaveCount(0)
+
+    await page.goto('/nodes?tab=deploy')
+    await expect(agentTask).toBeVisible()
+    await expect(kernelTask).toBeVisible()
   })
 
   test('SSH 部署预检存在阻断项时不得创建任务', async ({ page, control, snapshot }) => {
@@ -1042,7 +1041,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
       expect(Date.parse(events[index]!.timestamp)).not.toBeNaN()
     }
 
-    await page.goto('/nodes')
+    await page.goto('/nodes?tab=deploy')
     const row = taskRow(page, `${target.name} · agent`)
     await expect(row.getByText('成功', { exact: true })).toBeVisible()
     await expect(row.getByRole('link', { name: '日志', exact: true })).toHaveAttribute(
@@ -1052,8 +1051,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
   })
 
   test('活动任务的事件流带完整步骤与时间戳', async ({ page, request, control, snapshot }) => {
-    // 重设计不再渲染事件时间线（事件只写入 sessionStorage），但流本身仍是
-    // 进度与续传的唯一来源，因此在浏览器订阅的同时直接校验事件内容。
+    // 同时检查浏览器订阅的任务和事件接口返回的步骤。
     await control({ deploymentHoldAt: 'installing' })
     const state = fixtureSnapshot(await snapshot())
     const target = remoteNode(state, node => node.agent?.deployed !== true)
@@ -1071,7 +1069,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
     expect(started.status()).toBe(202)
     const taskId = (await started.json() as { data: { taskId: string } }).data.taskId
 
-    await page.goto('/nodes')
+    await page.goto('/nodes?tab=deploy')
     await expect.poll(() => eventRequests.filter(item =>
       pathname(item.url()) === `/api/deployments/${taskId}/events`).length).toBeGreaterThan(0)
 
@@ -1107,7 +1105,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
 
     const taskEventRequests = () => eventRequests.filter(item =>
       pathname(item.url()) === `/api/deployments/${taskId}/events`)
-    await page.goto('/nodes')
+    await page.goto('/nodes?tab=deploy')
     await expect.poll(() => taskEventRequests().length).toBeGreaterThan(0)
 
     const requestCountBeforeReload = taskEventRequests().length

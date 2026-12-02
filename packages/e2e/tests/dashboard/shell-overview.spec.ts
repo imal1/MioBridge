@@ -1,37 +1,30 @@
-/**
- * Global shell and overview.
- *
- * The redesign collapsed 11 pages into 6: 部署 / Agent / 运行时 became tabs on
- * the node detail panel, 衍生输出 folded into 总览, and 订阅状态 folded into 订阅.
- * The six retired paths are now redirects (see app.tsx), so they are asserted as
- * redirects instead of as pages. Sidebar entries mark the current page with an
- * `active` class rather than an inline background.
- */
 import { expect, test } from '../../fixtures/e2e.js';
 
-/** Every real page, keyed by its h1 — identical to PAGE_TITLES in navigation.ts. */
 const pages = [
-  ['/', '总览'],
-  ['/nodes', '服务器'],
+  ['/', '订阅'],
   ['/subscription', '订阅'],
+  ['/manage', '管理'],
+  ['/manage/jobs', '订阅生成'],
+  ['/manage/policy', '定时策略'],
+  ['/manage/status', '总览'],
+  ['/nodes', '服务器'],
   ['/logs', '日志'],
   ['/config', '配置'],
   ['/api-docs', 'API'],
 ] as const;
 
-/** Retired paths and the anchor each one lands on. */
 const redirects = [
-  ['/deploy', '/nodes', '服务器'],
-  ['/agents', '/nodes', '服务器'],
-  ['/runtimes', '/nodes', '服务器'],
-  ['/outputs', '/', '总览'],
+  ['/deploy', '/nodes?tab=deploy', '服务器'],
+  ['/agents', '/nodes?tab=agent', '服务器'],
+  ['/runtimes', '/nodes?tab=runtime', '服务器'],
+  ['/outputs', '/', '订阅'],
   ['/subscription-status', '/subscription', '订阅'],
-  ['/actions', '/subscription', '订阅'],
+  ['/actions', '/manage/jobs', '订阅生成'],
 ] as const;
 
 test.describe('E00–E01 · 全局壳层与总览', () => {
   for (const [path, heading] of pages) {
-    test(`直接访问 ${path} 可加载唯一功能页`, async ({ page }) => {
+    test(`直接访问 ${path} 可加载对应页面`, async ({ page }) => {
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
       await expect(page.locator('#main-content')).toBeVisible();
@@ -41,28 +34,38 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
   for (const [path, target, heading] of redirects) {
     test(`${path} 兼容入口重定向到 ${target}`, async ({ page }) => {
       await page.goto(path);
-      await expect(page).toHaveURL(new RegExp(`${target === '/' ? '/$' : `${target}$`}`));
+      await expect(page).toHaveURL(target);
       await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
     });
   }
 
-  test('桌面侧栏遍历全部 6 个唯一入口并标记当前页', async ({ page }) => {
-    await page.goto('/');
-    // 主区与系统区是两个 <nav>，链接总数覆盖两者。
-    const navigation = page.locator('aside nav');
-    await expect(navigation.getByRole('link')).toHaveCount(pages.length);
-
-    for (const [path, heading] of pages) {
-      // 「节点」入口带节点数徽章，可访问名是「节点 2」，所以不能要求 exact。
-      const link = navigation.getByRole('link', { name: heading });
-      await link.click();
-      await expect(page).toHaveURL(new RegExp(`${path === '/' ? '/$' : `${path}$`}`));
-      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
-      await expect(link).toHaveClass(/active/);
+  test('桌面侧栏在订阅与管理之间切换并标记当前页', async ({ page }) => {
+    await page.goto('/subscription');
+    const nav = page.getByRole('navigation', { name: '一级导航' });
+    await expect(nav.getByRole('link')).toHaveCount(2);
+    await expect(nav.getByRole('link', { name: '订阅' })).toHaveAttribute('aria-current', 'page');
+    const management = nav.getByRole('link', { name: '管理', exact: true });
+    for (const [path, heading, advanced] of [
+      ['/nodes', '服务器', false], ['/config', '配置', false],
+      ['/logs', '日志', true], ['/api-docs', 'API', true], ['/manage/status', '总览', true],
+    ] as const) {
+      await management.click();
+      await expect(page).toHaveURL('/manage');
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { level: 1, name: '管理' })).toBeVisible();
+      if (advanced) await main.locator('summary', { hasText: '高级' }).click();
+      await main.locator(`a[href="${path}"]`).click();
+      await expect(page).toHaveURL(path);
+      await expect(main.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+      await expect(management).toHaveAttribute('aria-current', 'page');
     }
+    const subscription = nav.getByRole('link', { name: '订阅', exact: true });
+    await subscription.click();
+    await expect(page).toHaveURL('/');
+    await expect(subscription).toHaveAttribute('aria-current', 'page');
   });
 
-  test('baseline 6 页没有浏览器 JS 异常或 console.error', async ({ page }) => {
+  test('baseline 页面没有浏览器 JS 异常或 console.error', async ({ page }) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.stack ?? error.message));
@@ -94,7 +97,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
   });
 
   test('总览 24h/7d/30d 指标窗口均命中真实路由', async ({ page, snapshot }) => {
-    await page.goto('/');
+    await page.goto('/manage/status');
     await expect(page.getByRole('heading', { level: 1, name: '总览' })).toBeVisible();
     await page.getByRole('button', { name: '7d', exact: true }).click();
     await page.getByRole('button', { name: '30d', exact: true }).click();
@@ -110,8 +113,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
   });
 
   test('总览准确呈现就绪度、节点计数和三项正式订阅文件', async ({ page }) => {
-    await page.goto('/');
-    // 侧栏常驻显示 mihomo 版本，就绪检查里也有一份，断言必须限定在主区。
+    await page.goto('/manage/status');
     const main = page.locator('#main-content');
 
     await expect(main.getByText('1 台服务器待部署', { exact: true })).toBeVisible();
@@ -137,7 +139,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
     ] as const;
 
     for (const [label, href, heading] of workflow) {
-      await page.goto('/');
+      await page.goto('/manage/status');
       const link = page.getByRole('link', { name: label, exact: true });
       await expect(link).toHaveAttribute('href', href);
       await link.click();

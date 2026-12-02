@@ -38,15 +38,12 @@ async function successData<T>(response: APIResponse, status = 200): Promise<{ su
   return body as { success: true; data: T };
 }
 
-/**
- * The former /agents and /runtimes pages are now tabs on the node detail panel,
- * which is the `.mb-card` carrying the node name as a heading.
- */
 async function openNodeTab(page: Page, nodeId: string, nodeName: string, tab: 'Agent' | '运行时') {
-  await page.goto(`/nodes?node=${encodeURIComponent(nodeId)}`);
-  const panel = page.locator('.mb-card').filter({ has: page.getByRole('heading', { name: nodeName, exact: true }) });
-  await panel.getByRole('button', { name: tab, exact: true }).click();
-  return panel;
+  await page.goto(`/nodes/${encodeURIComponent(nodeId)}`);
+  const panel = page.getByRole('main');
+  await expect(panel.getByRole('heading', { name: nodeName, exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: tab, exact: true }).click();
+  return panel.getByRole('tabpanel', { name: tab, exact: true });
 }
 
 async function waitForDeployment(request: APIRequestContext, taskId: string) {
@@ -124,8 +121,9 @@ test('E20 · 完整串行 SOP：节点 → Agent → 内核 → 订阅 → 订�
     await legacyResponse(await request.get(`/api/cluster/health?node=${encodeURIComponent(nodeId)}`));
     const agent = await openNodeTab(page, nodeId, '完整 SOP 节点', 'Agent');
     await expect(agent.getByText('监听端口', { exact: true })).toBeVisible();
-    // restart flipped the fixture online, which the node table reports as 在线.
-    await expect(page.getByText('在线', { exact: true }).first()).toBeVisible();
+    await page.goto('/nodes');
+    const nodeRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: '完整 SOP 节点', exact: true }) });
+    await expect(nodeRow.getByText('在线', { exact: true })).toBeVisible();
   });
 
   const kernelTaskId = await test.step('3. 部署 sing-box 并原子配置 Agent 监控', async () => {
@@ -182,8 +180,7 @@ test('E20 · 完整串行 SOP：节点 → Agent → 内核 → 订阅 → 订�
       expect(response.headers()['content-type']).toContain(contentType);
       expect((await response.text()).length).toBeGreaterThan(0);
     }
-    // 衍生输出页已并入总览，订阅文件就绪度显示在「就绪检查」里。
-    await page.goto('/');
+    await page.goto('/manage/status');
     await expect(page.getByText('三个输出订阅文件均可用', { exact: true })).toBeVisible();
   });
 
@@ -207,8 +204,7 @@ test('E20 · 完整串行 SOP：节点 → Agent → 内核 → 订阅 → 订�
 
     await page.goto(`/logs?source=deployment&taskId=${encodeURIComponent(kernelTaskId)}`);
     await expect(page.getByRole('heading', { level: 1, name: '日志' })).toBeVisible();
-    // 日志正文现在是 pre.signal-mono，不再有 .signal-terminal 这层皮。
-    await expect(page.locator('#main-content pre')).not.toHaveText('暂无日志内容');
+    await expect(page.getByRole('figure').locator('pre')).toHaveText(deploymentLog.data.lines.join('\n'));
   });
 
   await test.step('8. 动态 API 契约仍可作为集成入口', async () => {

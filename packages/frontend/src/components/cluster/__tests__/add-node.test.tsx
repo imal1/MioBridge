@@ -49,7 +49,14 @@ describe('AddNodeForm', () => {
     render(<AddNodeForm isOpen onClose={() => {}} onComplete={onComplete} preflightNode={preflightNode} createNode={createNode} deployNode={deployNode} />)
     fillPasswordForm()
     fireEvent.click(screen.getByRole('button', { name: '执行 SSH 预检' }))
-    expect(await screen.findByText('主机指纹：')).toBeDefined()
+    const results = await screen.findByRole('button', { name: 'SSH 预检结果' })
+    fireEvent.click(results)
+    expect(results.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('sha256:fingerprint')).toBeDefined()
+    fireEvent.click(results)
+    expect(results.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('连接与认证成功')).toBeDefined()
+    expect(preflightNode).toHaveBeenCalledTimes(1)
     expect(preflightNode).toHaveBeenCalledWith({ host: 'sg.example.com', user: 'root', port: 22, authMethod: 'password', password: 'secret' })
     fireEvent.click(screen.getByRole('checkbox', { name: '自动安装 Agent、识别协议内核并更新订阅' }))
     fireEvent.click(screen.getByRole('button', { name: '确认指纹并保存服务器' }))
@@ -72,13 +79,29 @@ describe('AddNodeForm', () => {
   })
 })
 
-describe('DeployProgressDialog', () => {
-  it('renders current agent deployment progress', async () => {
-    const { DeployProgressDialog } = await import('@/components/cluster/DeployProgressDialog')
-    render(<DeployProgressDialog isOpen nodeName="新加坡" status={{ nodeId: 'node-sg', deploymentId: 'deploy-sg', step: 'agent', status: 'running', message: '下载并安装已校验 Agent...', progress: 40, startedAt: Date.now() }} onClose={() => {}} />)
-    expect(screen.getByText('正在部署 新加坡')).toBeDefined()
-    expect(screen.getByText('下载并安装已校验 Agent...')).toBeDefined()
+it('shows live deployment progress and keeps the form open until installation settles', async () => {
+  let finishInstall!: () => void
+  const installing = new Promise<void>(resolve => { finishInstall = resolve })
+  vi.spyOn(setup, 'deployAndWait').mockImplementationOnce(async (_node, _component, _operation, progress) => {
+    progress('下载并安装已校验 Agent...')
+    await installing
   })
+  vi.spyOn(apiService, 'detectKernels').mockResolvedValueOnce([])
+  const onClose = vi.fn()
+  const onComplete = vi.fn()
+  const createNode = vi.fn(async () => ({ success: true, data: { id: 'node-sg' }, timestamp: '' }))
+  render(<AddNodeForm isOpen onClose={onClose} onComplete={onComplete} createNode={createNode} preflightNode={async () => passedPreflight} />)
+  fillPasswordForm()
+  fireEvent.click(screen.getByRole('button', { name: '执行 SSH 预检' }))
+  fireEvent.click(await screen.findByRole('button', { name: '确认指纹并保存服务器' }))
+  expect((await screen.findByRole('status')).textContent).toBe('下载并安装已校验 Agent...')
+  fireEvent.keyDown(document, { key: 'Escape' })
+  fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }))
+  expect(onClose).not.toHaveBeenCalled()
+  finishInstall()
+  fireEvent.click(await screen.findByRole('button', { name: '稍后配置' }))
+  expect(onComplete).toHaveBeenCalledWith('node-sg')
+  vi.restoreAllMocks()
 })
 
 it('retries Agent installation without duplicating a saved server, then adopts and generates', async () => {

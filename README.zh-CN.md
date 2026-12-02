@@ -33,6 +33,8 @@ curl -fsSL https://raw.githubusercontent.com/imal1/MioBridge/main/scripts/instal
 `--no-local-node` 可跳过本机节点和 Agent。安装过程不会克隆或构建源码仓库，
 运行数据位于 `~/.config/miobridge/`。
 
+在服务器上运行 `miobridge auth init`，按提示输入管理员用户名和密码，然后通过 HTTPS 打开控制台并登录。只有令牌的旧安装先运行 `miobridge upgrade`。如果站点仍有 Nginx Basic Auth，先保留它，验证能用应用账号登录并打开管理页面后再切换。[升级与反代切换](docs/DEPLOYMENT.md#从旧-nginx-basic-auth-升级)
+
 ## CLI
 
 ```bash
@@ -170,6 +172,12 @@ kernels:
 聚合时，原始 URL 保留原名称；用于 Clash 订阅的名称会加上子节点 `location`
 地区前缀。如果多个来源加前缀后仍然重名，MioBridge 会在方括号中追加来源
 URL，保证生成的代理名称唯一。
+
+### 外部订阅源
+
+在 **管理 → 外部订阅源** 添加上游 HTTP(S) 地址，然后生成订阅。MioBridge 支持明文节点链接、Base64 订阅和 Clash YAML 的 `proxies` 列表。手动生成和定时刷新都会合并已启用的来源。上游暂时不可用时，可在该页面查看最近成功时间、节点数以及本次是否使用缓存。
+
+在 **订阅** 首页选择客户端需要的格式并复制本站地址。停用或删除上游后，再生成一次即可从新产物中移除该来源独有的节点。
 
 ### 订阅出口：域名、SNI 与证书校验
 

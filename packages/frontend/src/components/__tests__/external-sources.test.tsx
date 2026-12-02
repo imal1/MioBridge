@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ExternalSources from '@/components/ExternalSources'
+import { apiService } from '@/lib/api'
+import type { SubscriptionSource } from '@/lib/types'
+import { renderWithClient } from '@/test/renderWithClient'
+
+const ok = <T,>(data: T) => ({ success: true, data, timestamp: '2026-06-01T12:00:00Z' })
+const source: SubscriptionSource = {
+  id: 's1', name: '备用来源', maskedUrl: 'https://feeds.example/…', enabled: true,
+  status: 'pending', lastAttemptAt: null, lastSuccessAt: null, nodeCount: 0,
+  usedCache: false, error: null, skippedCount: 0, skipReasons: [],
+}
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const secretUrl = 'https://feeds.example/private-path?token=test-secret'
+
+beforeEach(() => {
+  vi.spyOn(apiService, 'getSubscriptionSources').mockResolvedValue(ok({ sources: [] }))
+  vi.spyOn(apiService, 'getSubscriptionJobs').mockResolvedValue(ok({ jobs: [] }))
+  vi.spyOn(apiService, 'getArtifacts').mockResolvedValue(ok({ artifacts: [] }))
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('ExternalSources', () => {
+  it('validates a new source, keeps a masked draft on save failure and reloads saved sources', async () => {
+    const create = vi.spyOn(apiService, 'createSubscriptionSource')
+      .mockRejectedValueOnce(new Error(`上游拒绝了 ${secretUrl}`))
+      .mockImplementationOnce(async () => {
+        vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [source] }))
+        return ok({ source })
+      })
+    const view = renderWithClient(<ExternalSources />)
+    await screen.findByText(/暂无外部订阅源/)
+    click('添加外部源')
+    click('保存')
+    expect(screen.getByRole('alert').textContent).toBe('请输入来源名称')
+    fill('来源名称', ` ${source.name} `)
+    fill('上游订阅地址', 'file:///tmp')
+    click('保存')
+    expect(screen.getByRole('alert').textContent).toContain('HTTP 或 HTTPS')
+    expect(create).not.toHaveBeenCalled()
+    fill('上游订阅地址', secretUrl)
+    click('保存')
+    expect((await screen.findByRole('alert')).textContent).toContain('上游拒绝')
+    expect(document.body.textContent).not.toContain('test-secret')
+    expect(screen.getByLabelText('上游订阅地址').getAttribute('type')).toBe('password')
+    click('保存')
+    expect(await screen.findByText(source.maskedUrl)).toBeDefined()
+    expect(create).toHaveBeenLastCalledWith({ name: source.name, url: secretUrl })
+    view.unmount()
+    renderWithClient(<ExternalSources />)
+    await screen.findByText(source.name)
+  })
+
+  it('redacts URLs in list errors and lets the administrator retry', async () => {
+    vi.mocked(apiService.getSubscriptionSources).mockRejectedValueOnce(new Error(`读取失败 ${secretUrl}`))
+    renderWithClient(<ExternalSources />)
+    await screen.findByText(/读取失败/)
+    expect(document.body.textContent).not.toContain('test-secret')
+    click('重试')
+    await screen.findByText(/暂无外部订阅源/)
+  })
+
+  it('omits the unchanged URL, supports replacement, cancel, toggle, and confirmed deletion', async () => {
+    let saved = { ...source }
+    vi.mocked(apiService.getSubscriptionSources).mockImplementation(async () => ok({ sources: [saved] }))
+    const update = vi.spyOn(apiService, 'updateSubscriptionSource').mockImplementation(async (_id, patch) => {
+      saved = { ...saved, name: patch.name ?? saved.name, enabled: patch.enabled ?? saved.enabled }
+      return ok({ source: saved })
+    })
+    const remove = vi.spyOn(apiService, 'deleteSubscriptionSource').mockImplementation(async () => {
+      vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [] }))
+      return ok({ id: source.id })
+    })
+    renderWithClient(<ExternalSources />)
+    await screen.findByText(source.name)
+    click('编辑'); fill('来源名称', '临时名称'); click('取消')
+    expect(update).not.toHaveBeenCalled()
+    click('编辑')
+    expect((screen.getByLabelText('上游订阅地址') as HTMLInputElement).value).toBe('')
+    fill('来源名称', '主来源'); click('保存')
+    await screen.findByText('主来源')
+    expect(update).toHaveBeenLastCalledWith(source.id, { name: '主来源' })
+    click('编辑'); fill('上游订阅地址', secretUrl); click('保存')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(update).toHaveBeenLastCalledWith(source.id, { name: '主来源', url: secretUrl })
+    click('停用')
+    await screen.findByRole('button', { name: '重新启用' })
+    click('重新启用')
+    await screen.findByRole('button', { name: '停用' })
+    click('删除'); click('取消')
+    expect(remove).not.toHaveBeenCalled()
+    click('删除'); click('确认删除')
+    await screen.findByText(/暂无外部订阅源/)
+    expect(remove).toHaveBeenCalledWith(source.id)
+  })
+
+  it('refreshes source results on rejected preflight and shows the first failure without exposing URLs', async () => {
+    vi.spyOn(apiService, 'startSubscriptionJob').mockImplementation(async () => {
+      vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [{ ...source, status: 'failed', error: `解析失败 ${secretUrl}` }] }))
+      throw new Error(`无法读取 ${secretUrl}`)
+    })
+    renderWithClient(<ExternalSources />)
+    await screen.findByText(/暂无外部订阅源/)
+    click('生成订阅')
+    const row = within(await screen.findByRole('listitem'))
+    expect(row.getByText('刷新失败')).toBeDefined()
+    expect(row.getByText(/解析失败/)).toBeDefined()
+    expect(row.getByText('尚无成功记录')).toBeDefined()
+    expect(document.body.textContent).not.toContain('test-secret')
+  })
+})

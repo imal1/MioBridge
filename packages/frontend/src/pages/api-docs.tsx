@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Icon } from '@iconify/react'
+import { ChevronDown, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react'
+import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { badgeVariants } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
 import { useOpenApi } from '@/lib/queries'
 import { copyText } from '@/lib/clipboard'
@@ -96,56 +101,57 @@ export default function ApiDocsPage() {
       <PageHeader
         title="API"
         description={`OpenAPI ${document?.openapi || '3.1'} · ${endpoints.length} 个端点 · v${document?.info?.version || '未知'} · 内容实时来自 /api/openapi.json；写接口仅提供契约与命令复制。`}
-        actions={<button onClick={load} disabled={loading} className="mb-pill-btn" style={{ height: 32 }}><Icon icon={loading ? 'ph:spinner-light' : 'ph:arrow-clockwise-light'} className={loading ? 'animate-spin' : ''} />刷新文档</button>}
+        actions={<Button onClick={load} disabled={openApiQuery.isFetching} size="sm" variant="outline">
+          {openApiQuery.isFetching ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}刷新文档
+        </Button>}
       />
 
-      {error ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 12, marginBottom: 12 }}>
-          <Icon icon="ph:warning-circle-light" className="mt-0.5 size-5 shrink-0" />
-          <div><p className="font-semibold">无法读取 API 契约</p><p className="text-xs">{error}</p></div>
-        </div>
-      ) : null}
-
-      <div className="flex flex-col gap-[14px]">
+      {error && (
+        <Alert variant="destructive" className="mb-3">
+          <AlertTitle className="flex items-center gap-2"><CircleAlert aria-hidden="true" size={16} />无法读取 API 契约</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <div className="grid min-w-0 gap-4" aria-busy={openApiQuery.isFetching}>
         {groups.map(([groupName, groupEndpoints]) => (
-          <div key={groupName} className="mb-card overflow-hidden">
-            <p style={{ margin: 0, padding: '11px 16px 7px', fontSize: 12.5, fontWeight: 700 }}>{groupName}</p>
-            <div>
+          <Card key={groupName} className="min-w-0">
+            <CardHeader className="px-4 py-3"><CardTitle className="text-base">{groupName}</CardTitle></CardHeader>
+            <CardContent className="p-0">
               {groupEndpoints.map(endpoint => {
-                const key = `${endpoint.method}:${endpoint.path}`
+                const key = endpoint.method + ':' + endpoint.path
                 const isOpen = open === key
+                const panelId = 'api-endpoint-' + encodeURIComponent(key)
                 return (
-                  <div key={key} style={{ borderTop: '1px solid var(--border)' }}>
-                    <button
-                      onClick={() => setOpen(v => v === key ? null : key)} aria-expanded={isOpen}
-                      className="mb-hover"
-                      style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 16px', border: 'none', background: 'transparent', color: 'var(--foreground)', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                  <div key={key} className="border-t border-border">
+                    <Button
+                      variant="ghost" onClick={() => setOpen(isOpen ? null : key)} aria-expanded={isOpen} aria-controls={isOpen ? panelId : undefined}
+                      className="h-auto w-full justify-start whitespace-normal rounded-lg px-4 py-2.5 text-left"
                     >
-                      <span className="signal-mono" style={{ display: 'inline-flex', justifyContent: 'center', minWidth: 46, padding: '2px 0', borderRadius: 6, fontSize: 10, fontWeight: 700, background: 'var(--card2)', color: METHOD_COLOR[endpoint.method] || 'var(--muted-foreground)' }}>{endpoint.method}</span>
-                      <code className="signal-mono" style={{ fontSize: 11.5 }}>{endpoint.path}</code>
-                      <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--muted-foreground)' }} className="hidden md:inline">{endpoint.summary}</span>
-                      <Icon icon={isOpen ? 'ph:caret-up-bold' : 'ph:caret-down-bold'} style={{ fontSize: 12, color: 'var(--muted-foreground)' }} />
-                    </button>
-                    {isOpen ? (
-                      <div style={{ padding: '0 16px 12px' }}>
-                        {endpoint.description ? <p style={{ margin: '0 0 8px', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{endpoint.description}</p> : null}
-                        <pre className="signal-mono" style={{ margin: 0, padding: '10px 12px', borderRadius: 10, background: 'var(--terminal)', color: 'var(--terminal-fg)', fontSize: 11, overflow: 'auto' }}>{curlFor(endpoint, serverUrl)}</pre>
-                        <div className="mt-2 flex gap-1.5">
-                          <button onClick={() => copy(endpointUrl(endpoint, serverUrl), ' URL')} className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11 }}>复制 URL</button>
-                          <button onClick={() => copy(curlFor(endpoint, serverUrl), ' cURL')} className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11 }}>复制 cURL</button>
-                          {canOpenEndpoint(endpoint) ? <a href={endpointUrl(endpoint, serverUrl)} target="_blank" rel="noreferrer" className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11 }}>打开 GET</a> : null}
+                      <span className={badgeVariants({ variant: 'secondary', className: 'min-w-12 justify-center font-mono' })} style={{ color: METHOD_COLOR[endpoint.method] }}>{endpoint.method}</span>
+                      <code className="min-w-0 break-all text-xs">{endpoint.path}</code>
+                      <span className="ml-auto hidden text-xs text-muted-foreground md:inline">{endpoint.summary}</span>
+                      <ChevronDown aria-hidden="true" className={isOpen ? 'ml-auto rotate-180 md:ml-0' : 'ml-auto md:ml-0'} />
+                    </Button>
+                    {isOpen && (
+                      <div id={panelId} className="space-y-2 px-4 pb-3">
+                        {endpoint.description && <p className="text-sm text-muted-foreground">{endpoint.description}</p>}
+                        <Terminal output={curlFor(endpoint, serverUrl)} autoScroll={false}><TerminalContent /></Terminal>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="outline" onClick={() => copy(endpointUrl(endpoint, serverUrl), ' URL')}>复制 URL</Button>
+                          <Button size="sm" variant="outline" onClick={() => copy(curlFor(endpoint, serverUrl), ' cURL')}>复制 cURL</Button>
+                          {canOpenEndpoint(endpoint) && <Button size="sm" variant="outline" asChild><a href={endpointUrl(endpoint, serverUrl)} target="_blank" rel="noreferrer">打开 GET</a></Button>}
                         </div>
                       </div>
-                    ) : null}
+                    )}
                   </div>
                 )
               })}
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         ))}
-        {!loading && !error && endpoints.length === 0 ? (
-          <div className="mb-card" style={{ padding: 32, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>契约中没有可显示的 paths。</div>
-        ) : null}
+        {!error && endpoints.length === 0 && (
+          <Card><CardContent role="status" className="p-6 text-center text-sm text-muted-foreground">{loading ? '正在加载 API 契约…' : '契约中没有可显示的 paths。'}</CardContent></Card>
+        )}
       </div>
     </>
   )

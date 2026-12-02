@@ -35,7 +35,7 @@ async function grantClipboard(page: Page): Promise<void> {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 }
 
-/** 订阅文件从独立的 /outputs 页并入总览，现在是「输出订阅文件」表格的一行。 */
+/** 管理页的「输出订阅文件」表格按公共路径标识每个文件。 */
 function artifactRow(page: Page, name: 'raw.txt' | 'subscription.txt' | 'clash.yaml'): Locator {
   return page.locator('tbody tr').filter({ hasText: `/${name}` });
 }
@@ -66,8 +66,8 @@ function sensitiveKeys(value: unknown, found: string[] = []): string[] {
 test.describe('E10 · 订阅预检与正式生成', () => {
   test('预检通过后创建持久化任务，携带幂等键并进入任务历史', async ({ page, snapshot }) => {
     const jobsBefore = (await snapshot()).subscriptionJobs?.length ?? 0;
-    await page.goto('/subscription');
-    await expect(page.getByRole('heading', { level: 1, name: '订阅' })).toBeVisible();
+    await page.goto('/manage/jobs');
+    await expect(page.getByRole('heading', { level: 1, name: '订阅生成' })).toBeVisible();
     await expect(page.getByText('生成前检查通过')).toBeVisible();
 
     const created = page.waitForResponse(response =>
@@ -85,7 +85,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
 
   test('零可读来源会阻断生成，轮询预检不会创建任务', async ({ page, control, snapshot }) => {
     await control({ subscriptionReady: false });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByText('生成被阻断')).toBeVisible();
     // 创建入口在被阻断时会把原因写进按钮标签，所以这里按当前状态的标签定位。
     await expect(page.getByRole('button', { name: '预检未通过' })).toBeDisabled();
@@ -105,25 +105,21 @@ test.describe('E10 · 订阅预检与正式生成', () => {
     const preflight = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/subscription-jobs/preflight'
       && response.request().method() === 'POST');
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     expect((await preflight).status()).toBe(503);
     await expect(page.getByRole('button', { name: '预检失败' })).toBeDisabled();
   });
 
-  // 已知缺口：预检失败时页面既不显示预检横幅也不显示错误横幅，只留一个禁用按钮，
-  // 用户无从判断是「没有来源」还是「服务端挂了」。修好后本用例会「非预期通过」，
-  // 那时删掉 test.fail() 即可。断言给短超时，避免变成用例超时（超时不算预期内失败）。
   test('预检请求失败应说明原因', async ({ page, control }) => {
-    test.fail();
     await control({ subscriptionPreflightFailure: true });
-    await page.goto('/subscription');
-    await expect(page.getByText('fixture subscription preflight failure').first()).toBeVisible({ timeout: 3_000 });
+    await page.goto('/manage/jobs');
+    await expect(page.getByRole('alert')).toContainText('fixture subscription preflight failure');
   });
 
   test('预检通过后创建请求失败会保留历史且明确告警', async ({ page, control, snapshot }) => {
     await control({ subscriptionStartFailure: true });
     const before = (await snapshot()).subscriptionJobs?.length ?? 0;
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByText('生成前检查通过')).toBeVisible();
 
     const created = page.waitForResponse(response =>
@@ -139,7 +135,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
   });
 
   test('SSE payload 按顺序报告排队、转换和完成步骤，页面同步来源数', async ({ page }) => {
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     const created = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/subscription-jobs'
       && response.request().method() === 'POST');
@@ -201,7 +197,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
 
   test('已有活动任务时禁用重复创建并建立 SSE 进度连接', async ({ page, control, snapshot }) => {
     await control({ subscriptionJobStatus: 'running' });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByRole('button', { name: '生成任务执行中' })).toBeDisabled();
 
     await expect.poll(async () => {
@@ -214,7 +210,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
   test('SSE 连接中断必须进入可恢复的明确错误态', async ({ page, control }) => {
     await control({ subscriptionJobStatus: 'running' });
     await page.route(/\/api\/subscription-jobs\/[^/]+\/events$/, route => route.abort('connectionfailed'));
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByText('进度连接中断；任务仍在服务端执行。')).toBeVisible();
     await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
   });
@@ -223,7 +219,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
 test.describe('E11 · 订阅历史、恢复与重试', () => {
   test('成功任务在刷新后恢复，并提供任务日志入口', async ({ page, control }) => {
     await control({ subscriptionJobStatus: 'succeeded' });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByText('成功', { exact: true })).toBeVisible();
     await page.reload();
     const row = jobRow(page, '4 个节点');
@@ -234,7 +230,7 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 
   test('失败任务可按原输入创建重试任务', async ({ page, control, snapshot }) => {
     await control({ subscriptionJobStatus: 'failed' });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByText('失败', { exact: true })).toBeVisible();
     const retried = page.waitForResponse(response =>
       /\/api\/subscription-jobs\/[^/]+\/retry$/.test(new URL(response.url()).pathname)
@@ -247,7 +243,7 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 
   test('部分成功任务恢复来源统计与警告', async ({ page, control, request }) => {
     await control({ subscriptionJobStatus: 'partial' });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     const row = jobRow(page, '4 个节点');
     await expect(row.getByText('部分成功', { exact: true })).toBeVisible();
     await expect(row).toContainText('来源 2/3');
@@ -263,7 +259,7 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
   test('重试请求失败应保留原任务并显示可操作错误', async ({ page, control, snapshot }) => {
     await control({ subscriptionJobStatus: 'failed', subscriptionRetryFailure: true });
     const before = (await snapshot()).subscriptionJobs?.length ?? 0;
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     const retried = page.waitForResponse(response =>
       /\/api\/subscription-jobs\/[^/]+\/retry$/.test(new URL(response.url()).pathname)
       && response.request().method() === 'POST');
@@ -276,7 +272,7 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 
   test('部分成功任务也应提供按原输入重试', async ({ page, control }) => {
     await control({ subscriptionJobStatus: 'partial' });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByText('部分成功', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '重试' })).toBeVisible();
   });
@@ -285,7 +281,7 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 test.describe('E12 · 正式订阅文件', () => {
   test('三个正式订阅文件可验证、预览、复制 URL 和下载', async ({ page, request }) => {
     await grantClipboard(page);
-    await page.goto('/');
+    await page.goto('/manage/status');
     await expect(page.getByText('原始链接', { exact: true })).toBeVisible();
     await expect(page.getByText('Base64 订阅', { exact: true })).toBeVisible();
     await expect(page.getByText('Clash 配置', { exact: true })).toBeVisible();
@@ -329,7 +325,7 @@ test.describe('E12 · 正式订阅文件', () => {
 
   test('订阅文件缺失时禁用分发动作', async ({ page, control }) => {
     await control({ artifactsMissing: true });
-    await page.goto('/');
+    await page.goto('/manage/status');
     await expect(page.getByText('无效/缺失')).toHaveCount(3);
     for (const name of ['raw.txt', 'subscription.txt', 'clash.yaml'] as const) {
       const row = artifactRow(page, name);
@@ -344,7 +340,7 @@ test.describe('E12 · 正式订阅文件', () => {
 
   test('无效订阅文件显示验证错误，过期订阅文件显示 stale 状态且均保留诊断动作', async ({ page, control }) => {
     await control({ artifactInvalid: 'raw.txt', artifactStale: 'clash.yaml' });
-    await page.goto('/');
+    await page.goto('/manage/status');
     const invalid = artifactRow(page, 'raw.txt');
     const stale = artifactRow(page, 'clash.yaml');
 
@@ -369,7 +365,7 @@ test.describe('E12 · 正式订阅文件', () => {
         timestamp: new Date().toISOString(),
       }),
     }), { times: 1 });
-    await page.goto('/');
+    await page.goto('/manage/status');
     await page.getByRole('button', { name: '验证全部' }).click();
     await expect(page.getByRole('button', { name: '验证全部' })).toBeEnabled();
     await expect(page.getByText('三个正式订阅文件均通过验证')).toHaveCount(0);
@@ -381,7 +377,7 @@ test.describe('E13 · 临时转换', () => {
     const before = await (await request.get('/raw.txt')).text();
     await grantClipboard(page);
     await page.goto('/');
-    await page.getByRole('button', { name: '打开临时转换器' }).click();
+    await page.getByRole('button', { name: '临时转换' }).click();
     const dialog = page.getByRole('dialog');
     const convert = dialog.getByRole('button', { name: '转换', exact: true });
     await expect(convert).toBeDisabled();
@@ -393,15 +389,14 @@ test.describe('E13 · 临时转换', () => {
       response.url().endsWith('/api/convert') && response.request().method() === 'POST');
     await convert.click();
     expect((await converted).ok()).toBeTruthy();
-    const copy = dialog.getByRole('button', { name: '复制', exact: true });
+    const copy = dialog.getByRole('button', { name: '复制 Clash YAML', exact: true });
     await expect(copy).toBeEnabled();
     await copy.click();
     expect(await clipboardText(page)).toContain('proxies');
 
-    const clearButtons = dialog.getByRole('button', { name: '清空', exact: true });
-    await clearButtons.last().click();
+    await dialog.getByRole('button', { name: '清空输出', exact: true }).click();
     await expect(copy).toBeDisabled();
-    await clearButtons.first().click();
+    await dialog.getByRole('button', { name: '清空', exact: true }).click();
     await expect(convert).toBeDisabled();
 
     expect(await (await request.get('/raw.txt')).text()).toBe(before);
@@ -413,7 +408,7 @@ test.describe('E13 · 临时转换', () => {
   test('转换器失败时在对话框内显示错误且不产生正式任务', async ({ page, control, snapshot }) => {
     await control({ conversionFailure: true });
     await page.goto('/');
-    await page.getByRole('button', { name: '打开临时转换器' }).click();
+    await page.getByRole('button', { name: '临时转换' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('原始订阅文本').fill('vless://invalid.example');
     await dialog.getByRole('button', { name: '转换', exact: true }).click();
@@ -423,7 +418,7 @@ test.describe('E13 · 临时转换', () => {
 
   test('关闭或 Escape 退出转换对话框后清除临时草稿', async ({ page }) => {
     await page.goto('/');
-    const open = page.getByRole('button', { name: '打开临时转换器' });
+    const open = page.getByRole('button', { name: '临时转换' });
     const input = page.getByLabel('原始订阅文本');
 
     await open.click();
@@ -444,15 +439,16 @@ test.describe('E13 · 临时转换', () => {
 
 test.describe('E14 · 订阅健康与策略', () => {
   test('健康检查覆盖订阅文件、转换器与公共 URL，开关即时保存且不覆盖待保存草稿', async ({ page, snapshot }) => {
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await expect(page.getByRole('heading', { name: '健康检查', exact: true })).toBeVisible();
     for (const label of ['raw.txt', 'subscription.txt', 'clash.yaml', 'mihomo 转换器', '公共兼容 URL', '节点突降阈值']) {
       await expect(page.getByText(label, { exact: true })).toBeVisible();
     }
 
+    await page.goto('/manage/policy');
     const cron = page.getByLabel('Cron');
     await expect(cron).toBeEnabled();
-    await page.getByRole('button', { name: '启用定时生成' }).click();
+    await page.getByRole('checkbox', { name: '启用定时生成' }).click();
     await page.getByLabel('新鲜度目标（小时）').fill('12');
     await page.getByLabel('节点突降阈值（%）').fill('25');
     const saved = page.waitForResponse(response =>
@@ -468,7 +464,7 @@ test.describe('E14 · 订阅健康与策略', () => {
   });
 
   test('数值下界与上界可保存，越界时服务端拒绝并保留草稿', async ({ page, snapshot }) => {
-    await page.goto('/subscription');
+    await page.goto('/manage/policy');
     const freshness = page.getByLabel('新鲜度目标（小时）');
     const nodeDrop = page.getByLabel('节点突降阈值（%）');
     const save = page.getByRole('button', { name: '保存策略' });
@@ -493,7 +489,7 @@ test.describe('E14 · 订阅健康与策略', () => {
 
     await freshness.fill('0');
     expect(await saveStatus()).toBe(422);
-    await expect(page.getByText('订阅任务失败')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('新鲜度必须大于 0');
     await expect(freshness).toHaveValue('0');
     await expect(nodeDrop).toHaveValue('100');
 
@@ -528,7 +524,7 @@ test.describe('E14 · 订阅健康与策略', () => {
       return route.continue();
     });
 
-    await page.goto('/subscription');
+    await page.goto('/manage/policy');
     const freshness = page.getByLabel('新鲜度目标（小时）');
     // policy 为 null 时 onChange 会整条丢弃输入，所以控件必须先禁用而不是假装可编辑。
     await expect(freshness).toBeDisabled();
@@ -548,14 +544,14 @@ test.describe('E14 · 订阅健康与策略', () => {
   test('策略保存失败可见，保留草稿与原策略', async ({ page, control, snapshot }) => {
     await control({ policyInvalid: true });
     const original = (await snapshot()).policy;
-    await page.goto('/subscription');
+    await page.goto('/manage/policy');
     const cron = page.getByLabel('Cron');
     const freshness = page.getByLabel('新鲜度目标（小时）');
     await expect(cron).toBeEnabled();
     await cron.fill('*/15 * * * *');
     await freshness.fill('12');
     await page.getByRole('button', { name: '保存策略' }).click();
-    await expect(page.getByText('订阅任务失败')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('订阅策略无效');
     await expect(cron).toHaveValue('*/15 * * * *');
     await expect(freshness).toHaveValue('12');
     await expect(page.getByRole('button', { name: '保存策略' })).toBeEnabled();
@@ -564,7 +560,7 @@ test.describe('E14 · 订阅健康与策略', () => {
   });
 
   test('公共兼容 URL 检查与三个真实订阅文件一致', async ({ page, request }) => {
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     const check = healthCheck(page, '公共兼容 URL');
     await expect(check).toContainText('/raw.txt · /subscription.txt · /clash.yaml');
     // 检查项由 /api/artifacts 汇总，所以三个公共 URL 必须真的可读，否则「通过」是假的。
@@ -592,13 +588,13 @@ test.describe('E14 · 订阅健康与策略', () => {
         timestamp: current.toISOString(),
       }),
     }));
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     // 100 → 1 是 99% 跌幅，远超 30% 阈值；明细必须复述真实对比而不是一句「通过」。
     await expect(healthCheck(page, '节点突降阈值')).toContainText('较上次 100 → 1，阈值 30%');
   });
 
   test('失败重试间隔可编辑并随策略原子保存', async ({ page, snapshot }) => {
-    await page.goto('/subscription');
+    await page.goto('/manage/policy');
     const retryField = page.getByLabel('重试间隔（分钟）');
     await expect(retryField).toBeEnabled();
     await retryField.fill('2, 8, 30');
@@ -685,7 +681,7 @@ test.describe('E15 · 四来源日志', () => {
       && response.request().method() === 'GET');
     await page.getByRole('button', { name: '应用过滤' }).click();
     expect((await controlLogs).ok()).toBeTruthy();
-    // 日志正文现在是 pre.signal-mono，不再有 .signal-terminal 这层皮。
+
     // 用 textContent 而不是 innerText：复制与导出写的是原始 lines.join('\n')，
     // innerText 会按渲染结果改写换行，两边就永远对不上。
     const terminal = page.locator('#main-content pre');
@@ -750,7 +746,7 @@ test.describe('E15 · 四来源日志', () => {
 
   test('订阅任务的日志链接应保留 subscription 来源上下文', async ({ page, control }) => {
     await control({ subscriptionJobStatus: 'failed' });
-    await page.goto('/subscription');
+    await page.goto('/manage/jobs');
     await jobRow(page, '0 个节点').getByRole('link', { name: '日志' }).click();
     await expect(page).toHaveURL(/source=subscription/);
     await expect(page.getByLabel('日志来源')).toHaveValue('subscription');
@@ -758,17 +754,12 @@ test.describe('E15 · 四来源日志', () => {
 });
 
 test.describe('E16 · Schema 配置草稿与原子保存', () => {
-  /** 分组切换是标签条上的按钮，同名的侧栏入口是 link，用 role 就能区分。 */
-  function configTab(page: Page, name: string): Locator {
-    return page.getByRole('button', { name, exact: true });
-  }
-
   test('多类型字段形成差异，经完整校验后单次原子保存并提示重启', async ({ page, snapshot }) => {
     await page.goto('/config');
     await expect(page.getByRole('heading', { level: 1, name: '配置' })).toBeVisible();
     await page.getByLabel('app.port').fill('4317');
     await page.getByLabel('app.log_level').selectOption('debug');
-    await configTab(page, '订阅').click();
+    await page.getByRole('tab', { name: '订阅', exact: true }).click();
     await page.getByLabel('subscription.enabled').check();
     await page.getByLabel('subscription.retry_delays_minutes').fill('2, 10, 30');
     await expect(page.getByText('4 个待保存差异')).toBeVisible();
@@ -857,11 +848,11 @@ test.describe('E17 · 配置导入、导出与恢复', () => {
     await page.getByRole('button', { name: '原子保存全部差异' }).click();
     // 等「生效」而不是等输入框：输入框从打字那一刻就是 4320，保存后的重新拉取可能还在飞，
     // 那时点恢复，两次拉取会抢先后，恢复值会被旧响应盖掉。
-    await expect(page.locator('.mb-card').filter({ has: page.getByLabel('app.port') }))
+    await expect(page.getByRole('group').filter({ has: port }))
       .toContainText('生效：4320');
 
-    page.once('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: '恢复 last-good' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '确认恢复' }).click();
     await expect(page.getByText('已恢复 last-good 配置')).toBeVisible();
     await expect(port).toHaveValue(original);
   });

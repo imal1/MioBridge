@@ -1,5 +1,10 @@
+import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { StatusPill } from '@/components/shared/Compact'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import WelcomeGuide from './WelcomeGuide'
-import { Icon } from '@iconify/react'
+import { ArrowLeftRight, CircleAlert, CircleCheck, Plus, RefreshCw } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -158,26 +163,26 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
         description={`订阅生成、节点与订阅文件的当前状态。最近生成 ${formatDate(status?.clashLastUpdated || status?.subscriptionLastUpdated)}。`}
         actions={(
           <>
-            <Link to="/nodes" className="mb-pill-btn primary"><Icon icon="ph:plus-bold" />添加服务器</Link>
-            <Link to="/subscription" className="mb-pill-btn"><Icon icon="ph:arrows-clockwise-light" />生成订阅</Link>
+            <Button asChild size="sm" variant="default"><Link to="/nodes"><Plus size="1em" />添加服务器</Link></Button>
+            <Button asChild size="sm" variant="outline"><Link to="/subscription"><RefreshCw size="1em" />生成订阅</Link></Button>
           </>
         )}
       />
 
       {backendReachable === false ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 14, marginBottom: 14 }}>
-          <Icon icon="ph:warning-circle-light" className="mt-0.5 size-5 shrink-0" />
+        <Alert variant="destructive" className="mb-3">
+          <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div>
             <p className="font-semibold">仪表盘后端未运行</p>
             <p className="text-xs">当前为静态预览。通过 CLI 启动完整仪表盘：<code>miobridge dashboard start</code></p>
           </div>
-        </div>
+        </Alert>
       ) : null}
       {error ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 14, marginBottom: 14 }}>
-          <Icon icon="ph:warning-circle-light" className="mt-0.5 size-5 shrink-0" />
+        <Alert variant="destructive" className="mb-3">
+          <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div><p className="font-semibold">状态异常</p><p className="text-xs">{error}</p></div>
-        </div>
+        </Alert>
       ) : null}
 
       <section className="mb-[14px] grid grid-cols-2 gap-2.5 lg:grid-cols-4">
@@ -192,57 +197,54 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>输出订阅文件</h2>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>三个正式订阅文件的状态与分发入口</p>
             </div>
-            <button onClick={validate} disabled={checking} className="mb-pill-btn" style={{ height: 28, padding: '0 12px', fontSize: 11.5, borderRadius: 99 }}>
+            <Button size="sm" variant="outline" onClick={validate} disabled={checking}>
               {checking ? '验证中…' : '验证全部'}
-            </button>
+            </Button>
           </div>
           <div className="overflow-x-auto">
-            <table className="mb-table" style={{ minWidth: 560 }}>
-              <thead>
-                <tr>
-                  <th className="mb-th" style={{ padding: '6px 18px' }}>订阅文件</th>
-                  <th className="mb-th" style={{ padding: '6px 10px' }}>状态</th>
-                  <th className="mb-th" style={{ padding: '6px 10px' }}>大小</th>
-                  <th className="mb-th" style={{ padding: '6px 10px' }}>更新时间</th>
-                  <th className="mb-th" style={{ padding: '6px 18px', textAlign: 'right' }}>操作</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table className="min-w-[460px]" style={{ minWidth: 560 }}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead style={{ padding: '6px 18px' }}>订阅文件</TableHead>
+                  <TableHead style={{ padding: '6px 10px' }}>状态</TableHead>
+                  <TableHead style={{ padding: '6px 10px' }}>大小</TableHead>
+                  <TableHead style={{ padding: '6px 10px' }}>更新时间</TableHead>
+                  <TableHead style={{ padding: '6px 18px', textAlign: 'right' }}>操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {artifacts.map(item => {
                   const tone = freshnessTone(item)
                   return (
-                    <tr key={item.name}>
-                      <td style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
+                    <TableRow key={item.name}>
+                      <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
                         <span style={{ fontWeight: 600, fontSize: 12.5 }}>{ARTIFACT_LABEL[item.name] ?? item.name}</span><br />
                         <span className="signal-mono" style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>/{item.name}</span>
-                      </td>
-                      <td style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 99, background: `var(--${tone}-bg)`, color: `var(--${tone})`, fontSize: 11, fontWeight: 600 }}>
-                          <span style={{ width: 5, height: 5, borderRadius: 99, background: `var(--${tone})` }} />
-                          {item.valid ? freshnessLabel(item.freshness) : '无效/缺失'}
-                        </span>
-                      </td>
-                      <td className="signal-mono" style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 11.5 }}>{formatBytes(item.size)}</td>
-                      <td style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}>{item.updatedAt ? formatDate(item.updatedAt) : '尚未生成'}</td>
-                      <td style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)', textAlign: 'right' }}>
+                      </TableCell>
+                      <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>
+                        <StatusPill tone={tone}>{item.valid ? freshnessLabel(item.freshness) : '无效/缺失'}</StatusPill>
+                      </TableCell>
+                      <TableCell className="signal-mono" style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 11.5 }}>{formatBytes(item.size)}</TableCell>
+                      <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}>{item.updatedAt ? formatDate(item.updatedAt) : '尚未生成'}</TableCell>
+                      <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)', textAlign: 'right' }}>
                         <span style={{ display: 'inline-flex', gap: 6 }}>
-                          <button onClick={() => copyUrl(item.name)} disabled={!item.exists} className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }}>复制 URL</button>
-                          <button onClick={() => openPreview(item.name)} disabled={!item.exists} className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }}>预览</button>
-                          <a href={item.exists ? apiService.getDownloadUrl(item.name) : undefined} download className="mb-pill-btn primary" style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99, pointerEvents: item.exists ? undefined : 'none', opacity: item.exists ? 1 : 0.5 }}>下载</a>
+                          <Button size="sm" variant="outline" onClick={() => copyUrl(item.name)} disabled={!item.exists}>复制 URL</Button>
+                          <Button size="sm" variant="outline" onClick={() => openPreview(item.name)} disabled={!item.exists}>预览</Button>
+                          <Button asChild size="sm" className="aria-disabled:opacity-50"><a href={item.exists ? apiService.getDownloadUrl(item.name) : undefined} download aria-disabled={!item.exists}>下载</a></Button>
                         </span>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   )
                 })}
                 {artifacts.length === 0 ? (
-                  <tr><td colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>订阅文件状态尚未加载。</td></tr>
+                  <TableRow><TableCell colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>订阅文件状态尚未加载。</TableCell></TableRow>
                 ) : null}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
           <div className="flex items-center gap-2 px-[18px] py-2.5" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
-            <Icon icon="ph:arrows-left-right-light" />需要临时转换外部订阅？
-            <button onClick={openConvertModal} style={{ fontWeight: 600, color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>打开临时转换器</button>
+            <ArrowLeftRight size="1em" />需要临时转换外部订阅？
+            <Button variant="link" className="px-0" onClick={openConvertModal}>打开临时转换器</Button>
             （不会覆盖正式文件）
           </div>
         </div>
@@ -254,12 +256,14 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
             <div className="flex flex-col gap-2">
               {readiness.map(r => (
                 <div key={r.label} className="flex items-center gap-2.5">
-                  <Icon icon={r.ok ? 'ph:check-circle-fill' : 'ph:warning-circle-fill'} style={{ fontSize: 16, color: r.ok ? 'var(--success)' : 'var(--warning)' }} />
+                  {r.ok
+                    ? <CircleCheck size={16} color="var(--success)" />
+                    : <CircleAlert size={16} color="var(--warning)" />}
                   <div className="min-w-0 flex-1">
                     <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600 }}>{r.label}</p>
                     <p style={{ margin: 0, fontSize: 11.5, color: 'var(--muted-foreground)' }}>{r.desc}</p>
                   </div>
-                  {!r.ok && <Link className="mb-pill-btn" to={r.label === '文件写入' ? '/subscription' : r.label === 'mihomo 转换' ? '/help' : '/nodes'}>处理</Link>}
+                  {!r.ok && <Button asChild size="sm" variant="outline"><Link to={r.label === '文件写入' ? '/subscription' : r.label === 'mihomo 转换' ? '/help' : '/nodes'}>处理</Link></Button>}
                 </div>
               ))}
             </div>
@@ -272,7 +276,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
                 {RANGES.map(r => {
                   const active = metricRange === r
                   return (
-                    <button key={r} onClick={() => setMetricRange(r)} style={{ height: 24, padding: '0 10px', border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 99, background: active ? 'var(--success-bg)' : 'transparent', color: active ? 'var(--primary)' : 'var(--muted-foreground)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>{r}</button>
+                    <Button key={r} size="sm" variant={active ? "secondary" : "ghost"} aria-pressed={active} onClick={() => setMetricRange(r)}>{r}</Button>
                   )
                 })}
               </div>
@@ -295,7 +299,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
             <DialogTitle>{preview?.name} 预览</DialogTitle>
             <DialogDescription>{preview?.truncated ? '内容较长，当前只显示前 50,000 字符。' : '当前正式发布内容。'}</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-[65vh] overflow-auto rounded-2xl p-4 text-xs leading-6" style={{ background: 'var(--surface-container-high)' }}>{preview?.content}</pre>
+          <Terminal output={preview?.content ?? ''} autoScroll={false}><TerminalContent className="max-h-[65vh] text-xs" /></Terminal>
         </DialogContent>
       </Dialog>
     </>

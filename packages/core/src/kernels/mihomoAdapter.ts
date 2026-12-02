@@ -63,7 +63,7 @@ export class MihomoAdapter {
   }
   async convertToClashByContent(content: string): Promise<string> {
     const lines = content.split('\n').map(line => line.trim()).filter(Boolean);
-    const parsed = lines.map(line => ({ line, proxy: this.parse(line) }));
+    const parsed = lines.map(line => ({ line, proxy: MihomoAdapter.parseProxyUri(line) }));
     const rejected = parsed.filter(item => item.proxy === null);
     if (rejected.length > 0) {
       const protocols = [...new Set(rejected.map(item => item.line.split('://')[0] || 'unknown'))];
@@ -130,7 +130,7 @@ export class MihomoAdapter {
       throw new Error(`Mihomo 模板至少需要一个 ${NODE_PLACEHOLDER} 节点占位符`);
     }
   }
-  private parse(line: string): ProxyConfig | null {
+  static parseProxyUri(line: string): ProxyConfig | null {
     try {
       if (line.startsWith('vmess://')) {
         const v = JSON.parse(Buffer.from(line.slice(8), 'base64').toString()) as Record<string, string>;
@@ -140,6 +140,10 @@ export class MihomoAdapter {
         const skipCertVerify = declared === undefined || declared === '' || ['1', 'true'].includes(String(declared));
         const proxy: ProxyConfig = { name: v.ps || `vmess-${v.add}`, type: 'vmess', server: v.add!, port: Number(v.port), uuid: v.id, alterId: Number(v.aid) || 0, cipher: v.scy || 'auto', network, tls: v.tls === 'tls', 'skip-cert-verify': skipCertVerify };
         if (v.sni) proxy.servername = v.sni;
+        if (v.fp) proxy['client-fingerprint'] = v.fp;
+        if (v.alpn) proxy.alpn = v.alpn.split(',');
+        if (v.udp !== undefined) proxy.udp = ['1', 'true'].includes(String(v.udp));
+        if (network === 'grpc') proxy['grpc-opts'] = { 'grpc-service-name': v.path || '' };
         if (network === 'ws') proxy['ws-opts'] = { path: v.path || '/', ...(v.host ? { headers: { Host: v.host } } : {}) };
         return proxy;
       }
@@ -147,20 +151,33 @@ export class MihomoAdapter {
       if (!['vless', 'trojan', 'hysteria2', 'hy2', 'tuic', 'ss'].includes(protocol!)) return null;
       const url = new URL(protocol === 'hy2' ? line.replace(/^hy2:/, 'hysteria2:') : line);
       const type = protocol === 'hy2' ? 'hysteria2' : protocol!;
-      const proxy: ProxyConfig = { name: decodeURIComponent(url.hash.slice(1)) || `${type}-${url.hostname}`, type, server: url.hostname, port: Number(url.port) || 443 };
+      const proxy: ProxyConfig = { name: decodeURIComponent(url.hash.slice(1)) || `${type}-${url.hostname}`, type, server: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port) || 443 };
+      const insecure = ['insecure', 'allowInsecure', 'allow_insecure', 'skip-cert-verify'].some(key => ['1', 'true'].includes(url.searchParams.get(key) ?? ''));
       const network = url.searchParams.get('type') || 'tcp';
       if (type === 'vless') {
         const security = url.searchParams.get('security') || 'none';
-        Object.assign(proxy, { uuid: decodeURIComponent(url.username), network, tls: security === 'tls' || security === 'reality', 'skip-cert-verify': url.searchParams.get('insecure') === '1' });
+        Object.assign(proxy, { uuid: decodeURIComponent(url.username), network, tls: security === 'tls' || security === 'reality', 'skip-cert-verify': insecure });
         const flow = url.searchParams.get('flow'); if (flow) proxy.flow = flow;
         if (security === 'reality') {
           proxy['client-fingerprint'] = url.searchParams.get('fp') || 'chrome';
           proxy['reality-opts'] = { 'public-key': url.searchParams.get('pbk') || '', 'short-id': url.searchParams.get('sid') || '' };
         }
       }
-      else if (type === 'tuic') Object.assign(proxy, { uuid: url.username, password: url.password, 'skip-cert-verify': url.searchParams.get('allow_insecure') === '1' });
-      else if (type === 'ss') { const [cipher, password] = Buffer.from(url.username, 'base64').toString().split(':'); Object.assign(proxy, { cipher, password }); }
-      else Object.assign(proxy, { password: decodeURIComponent(url.username), ...(type === 'trojan' ? { network } : {}), 'skip-cert-verify': url.searchParams.get('insecure') === '1' });
+      else if (type === 'tuic') Object.assign(proxy, { uuid: decodeURIComponent(url.username), password: decodeURIComponent(url.password), 'skip-cert-verify': insecure });
+      else if (type === 'ss') {
+        const credentials = url.password ? `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`
+          : Buffer.from(decodeURIComponent(url.username), 'base64').toString();
+        const separator = credentials.indexOf(':');
+        if (separator < 1) return null;
+        Object.assign(proxy, { cipher: credentials.slice(0, separator), password: credentials.slice(separator + 1) });
+      }
+      else {
+        const credential = type === 'hysteria2' && url.password ? `${url.username}:${url.password}` : url.username;
+        Object.assign(proxy, { password: decodeURIComponent(credential), ...(type === 'trojan' ? { network } : {}), 'skip-cert-verify': insecure });
+      }
+      if (url.searchParams.has('udp')) proxy.udp = ['1', 'true'].includes(url.searchParams.get('udp')!);
+      const fingerprint = url.searchParams.get('fp');
+      if (fingerprint && (type === 'trojan' || type === 'vless')) proxy['client-fingerprint'] = fingerprint;
       const sni = url.searchParams.get('sni'); if (sni) proxy[type === 'vless' ? 'servername' : 'sni'] = sni;
       const alpn = url.searchParams.get('alpn'); if (alpn) proxy.alpn = alpn.split(',').filter(Boolean);
       if (type === 'hysteria2') {
@@ -170,6 +187,7 @@ export class MihomoAdapter {
         const down = url.searchParams.get('down') || url.searchParams.get('downmbps'); if (down) proxy.down = down;
       }
       if (type === 'tuic') {
+        const relay = url.searchParams.get('udp_relay_mode'); if (relay) proxy['udp-relay-mode'] = relay;
         const congestion = url.searchParams.get('congestion_control') || url.searchParams.get('congestion-controller'); if (congestion) proxy['congestion-controller'] = congestion;
       }
       if (network === 'ws') proxy['ws-opts'] = { path: url.searchParams.get('path') || '/', ...(url.searchParams.get('host') ? { headers: { Host: url.searchParams.get('host')! } } : {}) };

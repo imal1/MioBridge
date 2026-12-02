@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { KernelDetection } from '@/lib/types';
 import { KERNEL_TYPES, type KernelType, type NodeKernelConfig } from '@/lib/types';
-import StatusBadge from '@/components/shared/StatusBadge';
+import { badgeVariants } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -47,12 +49,11 @@ export function KernelDetectionDialog({
   const detectionsByType = new Map(detections.map(detection => [detection.type, detection]));
   const configuredPaths = new Map(monitored.map(item => [item.type, item.configPath]));
 
-  const toggle = (type: KernelType) => {
-    if (selectionLocked) return;
+  const setChecked = (type: KernelType, checked: boolean) => {
     setSelected(previous => {
       const next = new Set(previous);
-      if (next.has(type)) next.delete(type);
-      else next.add(type);
+      if (checked) next.add(type);
+      else next.delete(type);
       return next;
     });
   };
@@ -69,7 +70,7 @@ export function KernelDetectionDialog({
 
   return (
     <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !submitting) onCancel(); }}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>选择监听内核</DialogTitle>
           <DialogDescription>选择至少一个内核。缺失的内核会在部署时安装。</DialogDescription>
@@ -80,19 +81,19 @@ export function KernelDetectionDialog({
             const detection = detectionsByType.get(type);
             const installed = detection?.installed ?? false;
             return (
-              <label key={type} className="flex cursor-pointer items-start gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-container)] p-4">
-                <input
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 accent-[var(--primary)]"
+              <Label key={type} htmlFor={`kernel-${type}`} className="flex cursor-pointer items-start gap-4 rounded-2xl border bg-card p-4 leading-normal">
+                <Checkbox
+                  id={`kernel-${type}`}
+                  className="mt-1"
                   checked={selected.has(type)}
-                  disabled={selectionLocked}
-                  onChange={() => toggle(type)}
+                  disabled={selectionLocked || submitting}
+                  onCheckedChange={checked => setChecked(type, checked === true)}
                   aria-label={`${KERNEL_LABELS[type]} ${installed ? '加入监听' : '安装并监听'}`}
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">{KERNEL_LABELS[type]}</span>
-                    <StatusBadge label={installed ? '已安装' : '未安装'} status={installed ? 'success' : 'warning'} />
+                    <span className={badgeVariants({ variant: installed ? 'secondary' : 'outline' })}>{installed ? '已安装' : '未安装'}</span>
                   </span>
                   <span className="mt-2 block text-sm text-muted-foreground">
                     {detection?.version || detection?.error || '未检测到版本'}
@@ -106,7 +107,7 @@ export function KernelDetectionDialog({
                     {installed ? '加入监听' : '安装并监听'}
                   </span>
                 </span>
-              </label>
+              </Label>
             );
           })}
         </div>

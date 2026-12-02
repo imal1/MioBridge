@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from 'react';
+import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { KernelDetection } from '@/lib/types';
@@ -31,12 +31,12 @@ describe('KernelDetectionDialog', () => {
     const onConfirm = vi.fn();
     render(<KernelDetectionDialog open detections={detections} monitored={[{ type: 'v2ray' }]} onCancel={() => {}} onConfirm={onConfirm} />);
 
-    const singBox = screen.getByRole('checkbox', { name: /Sing-Box/ }) as HTMLInputElement;
-    const xray = screen.getByRole('checkbox', { name: /Xray/ }) as HTMLInputElement;
-    const v2ray = screen.getByRole('checkbox', { name: /V2Ray/ }) as HTMLInputElement;
-    expect(singBox.checked).toBe(false);
-    expect(xray.checked).toBe(false);
-    expect(v2ray.checked).toBe(true);
+    const singBox = screen.getByRole('checkbox', { name: /Sing-Box/ });
+    const xray = screen.getByRole('checkbox', { name: /Xray/ });
+    const v2ray = screen.getByRole('checkbox', { name: /V2Ray/ });
+    expect(singBox).not.toBeChecked();
+    expect(xray).not.toBeChecked();
+    expect(v2ray).toBeChecked();
 
     fireEvent.click(xray);
     fireEvent.click(singBox);
@@ -86,18 +86,18 @@ describe('KernelDetectionDialog', () => {
     const { rerender } = render(
       <KernelDetectionDialog key="first" open detections={detections} monitored={[{ type: 'sing-box' }]} onCancel={() => {}} onConfirm={() => {}} />
     );
-    expect((screen.getByRole('checkbox', { name: /Sing-Box/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('checkbox', { name: /Sing-Box/ })).toBeChecked();
 
     rerender(<KernelDetectionDialog key="second" open detections={[...detections].reverse()} monitored={[{ type: 'xray' }]} onCancel={() => {}} onConfirm={() => {}} />);
-    expect((screen.getByRole('checkbox', { name: /Sing-Box/ }) as HTMLInputElement).checked).toBe(false);
-    expect((screen.getByRole('checkbox', { name: /Xray/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('checkbox', { name: /Sing-Box/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Xray/ })).toBeChecked();
   });
 
   it('ignores close controls while submitting', async () => {
     const { KernelDetectionDialog } = await import('@/components/cluster/KernelDetectionDialog');
     const onCancel = vi.fn();
     render(<KernelDetectionDialog open detections={detections} monitored={[{ type: 'sing-box' }]} submitting onCancel={onCancel} onConfirm={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onCancel).not.toHaveBeenCalled();
     expect(screen.getByText('选择监听内核')).toBeDefined();
@@ -107,12 +107,12 @@ describe('KernelDetectionDialog', () => {
     const { KernelDetectionDialog } = await import('@/components/cluster/KernelDetectionDialog');
     const onConfirm = vi.fn();
     render(<KernelDetectionDialog open detections={detections} monitored={[{ type: 'xray' }]} selectionLocked confirmLabel="重试部署" onCancel={() => {}} onConfirm={onConfirm} />);
-    const xray = screen.getByRole('checkbox', { name: /Xray/ }) as HTMLInputElement;
-    const singBox = screen.getByRole('checkbox', { name: /Sing-Box/ }) as HTMLInputElement;
-    expect(xray.disabled).toBe(true);
-    expect(singBox.disabled).toBe(true);
+    const xray = screen.getByRole('checkbox', { name: /Xray/ });
+    const singBox = screen.getByRole('checkbox', { name: /Sing-Box/ });
+    expect(xray).toBeDisabled();
+    expect(singBox).toBeDisabled();
     fireEvent.click(singBox);
-    expect(singBox.checked).toBe(false);
+    expect(singBox).not.toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: '重试部署' }));
     expect(onConfirm).toHaveBeenCalledWith([{ type: 'xray', configPath: '/etc/xray/config.json' }]);
   });

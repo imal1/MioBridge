@@ -1,9 +1,15 @@
-import { PillButton as Chip, InfoCell as Cell } from '@/components/shared/Compact'
+import { InfoCell as Cell, StatusPill } from '@/components/shared/Compact'
+import { Task, TaskContent, TaskItem, TaskTrigger } from '@/components/ai-elements/task'
+import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
+import { Select } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { Progress } from '@/components/ui/progress'
 import { errorMessage } from '@/lib/errorMessage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Icon } from '@iconify/react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Plus, Search } from 'lucide-react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { apiService } from '@/lib/api'
 import { streamServerEvents } from '@/lib/sse'
@@ -87,12 +93,18 @@ function readTimeline(): Record<string, DeploymentEvent[]> {
   try { const raw = window.sessionStorage.getItem(TIMELINE_KEY); const p = raw ? JSON.parse(raw) : null; return p && typeof p === 'object' ? p : {} } catch { return {} }
 }
 
-// Compact chip / pill helpers -------------------------------------------------
-const smallBtn = 'mb-pill-btn' // height override via style
-const smallBtnStyle: React.CSSProperties = { height: 28, padding: '0 12px', fontSize: 11.5, borderRadius: 99 }
-
 export default function NodesPage() {
   const [params, setParams] = useSearchParams()
+  const { nodeId } = useParams()
+  const navigate = useNavigate()
+  const selId = nodeId ?? params.get('node')
+  const tab = params.get('tab')
+  const detailTab = DETAIL_TABS.find(item => item.key === tab)?.key ?? 'overview'
+  const setDetailTab = (value: DetailTab) => {
+    const next = new URLSearchParams(params)
+    next.set('tab', value)
+    setParams(next, { replace: true })
+  }
   const queryClient = useQueryClient()
   const pollOptions = { refetchInterval: 4000, refetchIntervalInBackground: false } as const
   const clusterQuery = useClusterStatus(pollOptions)
@@ -112,8 +124,6 @@ export default function NodesPage() {
   const allNodes = useMemo(() => cluster?.nodes || [], [cluster?.nodes])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [selId, setSelId] = useState<string | null>(params.get('node'))
-  const [detailTab, setDetailTab] = useState<DetailTab>('overview')
   const [addOpen, setAddOpen] = useState(params.get('intent') === 'add')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -127,7 +137,6 @@ export default function NodesPage() {
   }), [allNodes, filter, query])
 
   const sel = selId ? allNodes.find(n => n.nodeId === selId) ?? null : null
-  const hasSel = Boolean(sel)
 
   // ---- edit profile dialog ----
   const [editing, setEditing] = useState<NodeStatus | null>(null)
@@ -180,21 +189,22 @@ export default function NodesPage() {
     finally { setBusy(null) }
   }
 
-  const remove = async (node: NodeStatus) => {
-    if (!window.confirm(`确认删除服务器“${node.name}”？此操作会删除控制面档案和 SSH 凭据。`)) return
-    setBusy(node.nodeId)
-    setError(null)
+  const [removal, setRemoval] = useState<{ node: NodeStatus; force: boolean } | null>(null)
+  const remove = async () => {
+    if (!removal) return
+    const { node, force } = removal
+    setBusy(node.nodeId); setError(null)
     try {
-      let result = await deleteNode.mutateAsync({ nodeId: node.nodeId })
-      if (!result.success && errorMessage(result.error).includes('仍安装 Agent')) {
-        const force = window.confirm(`服务器“${node.name}”仍标记为已安装 Agent。若服务器已失联，可仅强制删除控制面档案；远端文件不会被清理。是否继续？`)
-        if (!force) return
-        result = await deleteNode.mutateAsync({ nodeId: node.nodeId, force: true })
+      const result = await deleteNode.mutateAsync({ nodeId: node.nodeId, force })
+      if (!result.success && !force && errorMessage(result.error).includes('仍安装 Agent')) {
+        setRemoval({ node, force: true })
+        return
       }
       if (!result.success) throw new Error(errorMessage(result.error, '删除失败'))
-      setSelId(null); toast.success('服务器档案已删除')
+      navigate('/nodes'); toast.success('服务器档案已删除')
     } catch (caught) { setError(caught instanceof Error ? caught.message : '服务器删除失败') }
     finally { setBusy(null) }
+    setRemoval(null)
   }
 
   // ---- agent lifecycle ----
@@ -293,7 +303,7 @@ export default function NodesPage() {
   }, [sel, blocked, deployComponent, operation, startDeployment])
 
   // ---- deploy tasks + SSE ----
-  const taskList = useMemo(() => Object.values(tasks).sort((a, b) => b.startedAt - a.startedAt), [tasks])
+  const taskList = useMemo(() => Object.values(tasks).filter(task => !selId || task.nodeId === selId).sort((a, b) => b.startedAt - a.startedAt), [tasks, selId])
   const activeTasks = useMemo(() => taskList.filter(t => t.status === 'running' || t.status === 'pending'), [taskList])
   const timelineRef = useRef(readTimeline())
   const refresh = useCallback(async () => {
@@ -337,113 +347,62 @@ export default function NodesPage() {
 
   const completeAdd = useCallback(async (nodeId?: string) => {
     setAddOpen(false)
-    const next = new URLSearchParams(params); next.delete('intent'); setParams(next)
     await clusterQuery.refetch()
     toast.success('服务器档案已保存')
-    if (nodeId) { setSelId(nodeId); setDetailTab('deploy') }
-  }, [params, setParams, clusterQuery])
+    navigate(nodeId ? '/nodes/' + encodeURIComponent(nodeId) + '?tab=deploy' : '/nodes')
+  }, [navigate, clusterQuery])
 
-  const selectNode = (id: string) => { setSelId(prev => prev === id ? null : id); setDetailTab('overview') }
   const block = sel ? blocked[`${sel.nodeId}:${deployComponent}:${operation}`] ?? [] : []
 
   return (
     <>
       <PageHeader
-        title="服务器"
-        description="档案、部署、Agent 与运行时集中在这里；点击行展开详情。"
-        actions={<button onClick={() => setAddOpen(true)} className="mb-pill-btn primary"><Icon icon="ph:plus-bold" />添加服务器</button>}
+        title={selId ? sel?.name ?? "服务器详情" : "服务器"}
+        description={selId ? (sel?.nodeId === "local" ? "本机直接执行" : sel && `${sel.sshUser || "root"}@${sel.host}:${sel.sshPort || 22}`) : "选择服务器查看部署、Agent 和运行时。"}
+        actions={selId ? <Button asChild size="sm" variant="outline"><Link to="/nodes">返回服务器列表</Link></Button> : <Button size="sm" onClick={() => setAddOpen(true)}><Plus />添加服务器</Button>}
       />
-
-      {error ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 14, marginBottom: 12 }}>
-          <Icon icon="ph:warning-circle-light" className="mt-0.5 size-5 shrink-0" />
-          <div><p className="font-semibold">服务器操作失败</p><p className="text-xs">{error}</p>{sel && /SSH|凭据/.test(error) && <Button variant="outline" onClick={() => openEdit(sel)}>补充 SSH 凭据</Button>}</div>
+      {error && <Alert variant="destructive" className="mb-3">
+        <AlertTitle>服务器操作失败</AlertTitle><AlertDescription>{error}</AlertDescription>
+        {sel && /SSH|凭据/.test(error) && <Button variant="outline" onClick={() => openEdit(sel)}>补充 SSH 凭据</Button>}
+      </Alert>}
+      {!selId && <>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <div className="relative max-w-sm flex-1">
+          <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" />
+          <Input aria-label="搜索服务器" className="pl-9" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索名称、主机、地域…" />
         </div>
-      ) : null}
-
-      <div className="mb-3 flex gap-2">
-        <div className="relative max-w-[340px] flex-1">
-          <Icon icon="ph:magnifying-glass-light" style={{ position: 'absolute', left: 11, top: 9, fontSize: 15, color: 'var(--muted-foreground)' }} />
-          <input
-            aria-label="搜索服务器"
-            value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索名称、主机、地域…"
-            style={{ width: '100%', height: 33, padding: '0 12px 0 32px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)', color: 'var(--foreground)', fontSize: 12.5, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
-          />
-        </div>
-        <select
-          aria-label="筛选服务器"
-          value={filter} onChange={e => setFilter(e.target.value as Filter)}
-          style={{ height: 33, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)', color: 'var(--foreground)', fontSize: 12.5, fontFamily: 'inherit', outline: 'none' }}
-        >
+        <Select aria-label="筛选服务器" className="w-auto" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
           <option value="all">全部服务器</option><option value="enabled">已启用</option><option value="disabled">已暂停</option><option value="undeployed">Agent 未安装</option>
-        </select>
+        </Select>
       </div>
-
-      <div className={`grid grid-cols-1 items-start gap-[14px]${hasSel ? ' lg:[grid-template-columns:minmax(0,1fr)_400px]' : ''}`}>
-        {/* node table */}
-        <div className="mb-card min-w-0 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="mb-table" style={{ minWidth: 420 }}>
-              <thead>
-                <tr>
-                  <th className="mb-th" style={{ padding: '8px 16px' }}>服务器</th>
-                  <th className="mb-th" style={{ padding: '8px 10px' }}>Agent</th>
-                  <th className="mb-th" style={{ padding: '8px 10px' }}>内核</th>
-                  <th className="mb-th" style={{ padding: '8px 16px', textAlign: 'right' }}>延迟</th>
-                </tr>
-              </thead>
-              <tbody>
-                {nodes.map(node => {
-                  const tone = agentTone(node)
-                  const active = selId === node.nodeId
-                  const kernelsLabel = node.configuredKernels.map(k => KERNEL_LABEL[k.type]).join(' · ') || '无'
-                  return (
-                    <tr key={node.nodeId} onClick={() => selectNode(node.nodeId)} className="mb-hover" style={{ cursor: 'pointer', background: active ? 'var(--card2)' : undefined }}>
-                      <td style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
-                        <span style={{ fontWeight: 600, fontSize: 12.5 }}>{node.name}</span><br />
-                        <span className="signal-mono" style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>{node.host || '本机'} · {node.location}</span>
-                      </td>
-                      <td style={{ padding: '10px 10px', borderBottom: '1px solid var(--border)' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 99, background: tone === 'muted' ? 'var(--card2)' : `var(--${tone}-bg)`, color: tone === 'muted' ? 'var(--muted-foreground)' : `var(--${tone})`, fontSize: 11, fontWeight: 600 }}>
-                          <span style={{ width: 5, height: 5, borderRadius: 99, background: tone === 'muted' ? 'var(--muted-foreground)' : `var(--${tone})` }} />{agentLabel(node)}
-                        </span>
-                      </td>
-                      <td style={{ padding: '10px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}>{kernelsLabel}</td>
-                      <td className="signal-mono" style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', textAlign: 'right', fontSize: 11.5 }}>{node.latency ? `${node.latency}ms` : '—'}</td>
-                    </tr>
-                  )
-                })}
-                {nodes.length === 0 ? <tr><td colSpan={4} style={{ padding: 28, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>没有匹配的服务器。</td></tr> : null}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <Table className="min-w-[420px]" aria-label="服务器列表">
+          <TableHeader><TableRow>
+            <TableHead>服务器</TableHead><TableHead>Agent</TableHead><TableHead>内核</TableHead><TableHead className="text-right">延迟</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {nodes.map(node => <TableRow key={node.nodeId} className="border-t">
+              <TableCell>
+                <Button asChild variant="link" className="h-auto p-0"><Link to={`/nodes/${encodeURIComponent(node.nodeId)}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`}>{node.name}</Link></Button>
+                <p className="text-xs text-muted-foreground">{node.host || '本机'} · {node.location}</p>
+              </TableCell>
+              <TableCell><StatusPill tone={agentTone(node)}>{agentLabel(node)}</StatusPill></TableCell>
+              <TableCell>{node.configuredKernels.map(k => KERNEL_LABEL[k.type]).join(' · ') || '无'}</TableCell>
+              <TableCell className="text-right">{node.latency ? `${node.latency}ms` : '—'}</TableCell>
+            </TableRow>)}
+            {!nodes.length && <TableRow><TableCell colSpan={4} className="p-6 text-center text-muted-foreground">
+              {clusterQuery.isPending ? '正在加载服务器…' : clusterQuery.isError ? <Alert variant="destructive">服务器加载失败 <Button size="sm" variant="outline" onClick={() => void clusterQuery.refetch()}>重试</Button></Alert> : '没有匹配的服务器。'}
+            </TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </>}
+      {selId && !sel && <Alert role="status">{clusterQuery.isPending ? '正在加载服务器…' : clusterQuery.isError ? <>服务器加载失败 <Button variant="outline" onClick={() => void clusterQuery.refetch()}>重试</Button></> : '未找到服务器。'}</Alert>}
 
         {/* detail panel */}
         {sel ? (
           <div className="mb-card min-w-0 overflow-hidden">
-            <div style={{ padding: '14px 16px 0' }}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700 }}>{sel.name}</h2>
-                  <p className="signal-mono" style={{ margin: '2px 0 0', fontSize: 10.5, color: 'var(--muted-foreground)' }}>
-                    {sel.nodeId === 'local' ? '本机直接执行' : `${sel.sshUser || 'root'}@${sel.host || '-'}:${sel.sshPort || 22}`}
-                  </p>
-                </div>
-                <button onClick={() => setSelId(null)} style={{ border: 'none', background: 'transparent', color: 'var(--muted-foreground)', cursor: 'pointer', padding: 2 }}><Icon icon="ph:x-bold" style={{ fontSize: 14 }} /></button>
-              </div>
-              <div className="mt-3 flex gap-0.5" style={{ borderBottom: '1px solid var(--border)' }}>
-                {DETAIL_TABS.map(t => {
-                  const active = detailTab === t.key
-                  return (
-                    <button key={t.key} onClick={() => setDetailTab(t.key)} style={{ height: 32, padding: '0 12px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, color: active ? 'var(--primary)' : 'var(--muted-foreground)', borderBottom: `2px solid ${active ? 'var(--primary)' : 'transparent'}`, marginBottom: -1 }}>{t.label}</button>
-                  )
-                })}
-              </div>
-            </div>
-            <div style={{ padding: '14px 16px 16px' }}>
-              {detailTab === 'overview' ? (
-                <>
+            <Tabs className="p-4" value={detailTab} onValueChange={value => setDetailTab(value as DetailTab)}>
+              <TabsList aria-label="服务器详情">{DETAIL_TABS.map(t => <TabsTrigger key={t.key} value={t.key}>{t.label}</TabsTrigger>)}</TabsList>
+              <TabsContent value="overview">
                   <div className="grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
                     <Cell label="纳管状态">{sel.enabled === false ? '已暂停' : '纳管中'}</Cell>
                     <Cell label="地域标签">{sel.location}</Cell>
@@ -457,37 +416,31 @@ export default function NodesPage() {
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    <button className={smallBtn} style={smallBtnStyle} onClick={() => openEdit(sel)}>编辑档案</button>
-                    <button className={smallBtn} style={smallBtnStyle} onClick={() => { setProxyError(null); setProxyNode(sel) }}>订阅出口</button>
-                    <button className={smallBtn} style={smallBtnStyle} disabled={busy === sel.nodeId} onClick={() => toggleEnabled(sel)}>{sel.enabled === false ? '启用纳管' : '暂停纳管'}</button>
-                    {sel.nodeId !== 'local' ? <button className={smallBtn} style={{ ...smallBtnStyle, color: 'var(--danger)' }} disabled={busy === sel.nodeId} onClick={() => remove(sel)}>删除</button> : null}
+                    <Button variant="outline" size="sm" onClick={() => openEdit(sel)}>编辑档案</Button>
+                    <Button variant="outline" size="sm" onClick={() => { setProxyError(null); setProxyNode(sel) }}>订阅出口</Button>
+                    <Button variant="outline" size="sm" disabled={busy === sel.nodeId} onClick={() => toggleEnabled(sel)}>{sel.enabled === false ? '启用纳管' : '暂停纳管'}</Button>
+                    {sel.nodeId !== 'local' ? <Button variant="destructive" size="sm" disabled={busy === sel.nodeId} onClick={() => setRemoval({ node: sel, force: false })}>删除</Button> : null}
                   </div>
-                </>
-              ) : null}
-
-              {detailTab === 'deploy' ? (
-                <>
+              </TabsContent>
+              <TabsContent value="deploy">
                   <p style={{ margin: '0 0 8px', fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: 'var(--muted-foreground)' }}>组件</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {DEPLOY_COMPONENTS.filter(c => c !== 'mihomo' || sel.nodeId === 'local').map(c => <Chip key={c} active={deployComponent === c} onClick={() => setDeployComponent(c)}>{COMPONENT_LABEL[c]}</Chip>)}
+                    {DEPLOY_COMPONENTS.filter(c => c !== 'mihomo' || sel.nodeId === 'local').map(c => <Button key={c} size="sm" variant={deployComponent === c ? 'default' : 'outline'} aria-pressed={deployComponent === c} onClick={() => setDeployComponent(c)}>{COMPONENT_LABEL[c]}</Button>)}
                   </div>
                   <p style={{ margin: '12px 0 6px', fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: 'var(--muted-foreground)' }}>操作</p>
-                  <select value={operation} onChange={e => setOperation(e.target.value as DeployOperation)} style={{ width: '100%', height: 33, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)', color: 'var(--foreground)', fontSize: 12.5, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}>
+                  <Select aria-label="部署操作" value={operation} onChange={e => setOperation(e.target.value as DeployOperation)}>
                     {availableOperations.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
+                  </Select>
                   <div style={{ marginTop: 10, padding: '9px 12px', borderRadius: 10, background: 'var(--card2)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>
                     任务边界：{sel.name} · {COMPONENT_LABEL[deployComponent]} · 同服务器同组件互斥。{installed(sel, deployComponent) ? '当前已安装。' : '当前未安装。'}
                   </div>
-                  {block.length ? <div style={{ marginTop: 8, padding: '9px 12px', borderRadius: 10, background: 'var(--danger-bg)', color: 'var(--danger)', fontSize: 11.5 }}>预检阻断项：{block.join('、')}。修复后重新预检。</div> : null}
+                  {block.length ? <Alert variant="destructive" className="mt-2">预检阻断项：{block.join('、')}。修复后重新预检。</Alert> : null}
                   <div className="mt-3 flex gap-1.5">
-                    <button className={smallBtn} style={{ flex: 1, height: 32, borderRadius: 99 }} disabled={busy === `${sel.nodeId}:preflight`} onClick={preflight}>{busy === `${sel.nodeId}:preflight` ? '预检中…' : sel.nodeId === 'local' ? '本机预检' : 'SSH 预检'}</button>
-                    <button className={`${smallBtn} primary`} style={{ flex: 1.4, height: 32, borderRadius: 99 }} disabled={busy === `${sel.nodeId}:deploy` || block.length > 0} onClick={submitDeploy}>创建部署任务</button>
+                    <Button variant="outline" size="sm" disabled={busy === `${sel.nodeId}:preflight`} onClick={preflight}>{busy === `${sel.nodeId}:preflight` ? '预检中…' : sel.nodeId === 'local' ? '本机预检' : 'SSH 预检'}</Button>
+                    <Button size="sm" disabled={busy === `${sel.nodeId}:deploy` || block.length > 0} onClick={submitDeploy}>创建部署任务</Button>
                   </div>
-                </>
-              ) : null}
-
-              {detailTab === 'agent' ? (
-                <>
+              </TabsContent>
+              <TabsContent value="agent">
                   <div className="grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
                     <Cell label="版本"><span className="signal-mono">{sel.agent?.version || '—'}</span></Cell>
                     <Cell label="监听端口"><span className="signal-mono">{sel.agent?.deployed ? sel.agent?.port || 3001 : '—'}</span></Cell>
@@ -500,18 +453,15 @@ export default function NodesPage() {
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    {sel.agent?.deployed && sel.agent?.status !== 'running' ? <button className={smallBtn} style={smallBtnStyle} disabled={busy !== null} onClick={() => runAgent(sel, 'start')}>启动</button> : null}
-                    {sel.agent?.status === 'running' ? <button className={smallBtn} style={smallBtnStyle} disabled={busy !== null} onClick={() => runAgent(sel, 'stop')}>停止</button> : null}
-                    {sel.agent?.deployed ? <button className={smallBtn} style={smallBtnStyle} disabled={busy !== null} onClick={() => runAgent(sel, 'restart')}>重启</button> : null}
-                    {sel.agent?.deployed ? <button className={smallBtn} style={smallBtnStyle} disabled={busy !== null} onClick={() => runAgent(sel, 'health')}>健康检查</button> : null}
-                    <Link to={`/logs?node=${encodeURIComponent(sel.nodeId)}`} className={smallBtn} style={smallBtnStyle}>查看日志</Link>
+                    {sel.agent?.deployed && sel.agent?.status !== 'running' ? <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => runAgent(sel, 'start')}>启动</Button> : null}
+                    {sel.agent?.status === 'running' ? <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => runAgent(sel, 'stop')}>停止</Button> : null}
+                    {sel.agent?.deployed ? <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => runAgent(sel, 'restart')}>重启</Button> : null}
+                    {sel.agent?.deployed ? <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => runAgent(sel, 'health')}>健康检查</Button> : null}
+                    <Button asChild size="sm" variant="outline"><Link to={`/logs?node=${encodeURIComponent(sel.nodeId)}`}>查看日志</Link></Button>
                   </div>
                   {sel.agent?.deployed ? <NodeMaintenancePanel key={sel.nodeId} nodeId={sel.nodeId} runtimeUser={sel.agent.runtimeUser || sel.sshUser} serviceMode={sel.agent.serviceMode} /> : null}
-                </>
-              ) : null}
-
-              {detailTab === 'runtime' ? (
-                <>
+              </TabsContent>
+              <TabsContent value="runtime">
                   <div className="flex flex-col gap-2">
                     {sel.nodeId === 'local' && <RuntimeRow name="mihomo" tone={sel.mihomoAvailable ? 'success' : 'muted'} status={sel.mihomoAvailable ? '可用' : '未安装'} path={sel.mihomoAvailable ? 'CLI 转换器' : '—'} detail={`v${sel.mihomoVersion || '版本未知'}`} />}
                     {KERNEL_TYPES.map(type => {
@@ -527,58 +477,64 @@ export default function NodesPage() {
                     })}
                   </div>
                   <div className="mt-3 flex gap-1.5">
-                    <button className={smallBtn} style={smallBtnStyle} disabled={busy !== null || !sel.agent?.deployed} onClick={redetectAndAdopt}>重新检测</button>
-                    <button className={smallBtn} style={smallBtnStyle} disabled={!sel.agent?.deployed || detections.length === 0} onClick={() => setEditorOpen(true)}>编辑监控范围</button>
+                    <Button variant="outline" size="sm" disabled={busy !== null || !sel.agent?.deployed} onClick={redetectAndAdopt}>重新检测</Button>
+                    <Button variant="outline" size="sm" disabled={!sel.agent?.deployed || detections.length === 0} onClick={() => setEditorOpen(true)}>编辑监控范围</Button>
                   </div>
-                </>
-              ) : null}
-            </div>
+              </TabsContent>
+            </Tabs>
           </div>
         ) : null}
-      </div>
 
       {/* 部署任务 */}
-      <section className="mb-card mt-[14px] overflow-hidden">
+      {detailTab === "deploy" && <section className="mb-card mt-[14px] overflow-hidden">
         <div className="flex items-center justify-between px-[18px] pb-2 pt-3">
           <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>部署任务</h2>
           <span style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>{activeTasks.length} 个执行中 · SSE 实时更新</span>
         </div>
-        <table className="mb-table">
-          <tbody>
+        <Table aria-label="部署任务" className="min-w-[480px]">
+          <TableHeader><TableRow><TableHead>任务步骤</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+          <TableBody>
             {taskList.map(task => {
               const node = allNodes.find(n => n.nodeId === task.nodeId)
               const tone = task.status === 'success' ? 'success' : task.status === 'error' ? 'danger' : task.status === 'cancelled' ? 'muted' : 'warning'
               const statusText = task.status === 'success' ? '成功' : task.status === 'error' ? '失败' : task.status === 'cancelled' ? '已取消' : task.status === 'pending' ? '排队中' : '执行中'
               const cancellable = task.status === 'pending' || (task.status === 'running' && task.step === 'prechecking')
-              return (
-                <tr key={task.taskId}>
-                  <td style={{ padding: '9px 18px', borderTop: '1px solid var(--border)', width: '30%' }}>
-                    <span style={{ fontWeight: 600, fontSize: 12.5 }}>{node?.name || task.nodeId} · {task.component}</span><br />
-                    <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{task.operation} · {STEP_LABELS[task.step] || task.step} · {new Date(task.startedAt).toLocaleTimeString('zh-CN')}</span>
-                  </td>
-                  <td style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', width: '34%' }}>
-                    <div style={{ height: 5, borderRadius: 99, background: 'var(--card2)', overflow: 'hidden' }}>
-                      <div style={{ height: '100%', width: `${task.progress}%`, borderRadius: 99, background: task.status === 'error' ? 'var(--danger)' : 'var(--primary)' }} />
-                    </div>
-                    <p style={{ margin: '4px 0 0', fontSize: 11, color: task.status === 'error' ? 'var(--danger)' : 'var(--muted-foreground)' }}>{task.message}</p>
-                  </td>
-                  <td style={{ padding: '9px 10px', borderTop: '1px solid var(--border)' }}>
-                    <span style={{ display: 'inline-flex', padding: '2px 9px', borderRadius: 99, background: tone === 'muted' ? 'var(--card2)' : `var(--${tone}-bg)`, color: tone === 'muted' ? 'var(--muted-foreground)' : `var(--${tone})`, fontSize: 11, fontWeight: 600 }}>{statusText}</span>
-                  </td>
-                  <td style={{ padding: '9px 18px', borderTop: '1px solid var(--border)', textAlign: 'right' }}>
-                    <span style={{ display: 'inline-flex', gap: 6 }}>
-                      {cancellable ? <button className={smallBtn} style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }} onClick={() => cancelTask(task)}>取消</button> : null}
-                      {task.status === 'error' || task.status === 'cancelled' ? <button className={smallBtn} style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }} onClick={() => retryTask(task)}>重试</button> : null}
-                      <Link to={`/logs?node=${encodeURIComponent(task.nodeId)}&task=${encodeURIComponent(task.taskId)}`} className={smallBtn} style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }}>日志</Link>
-                    </span>
-                  </td>
-                </tr>
-              )
+              return <TableRow key={task.taskId} className="border-t">
+                <TableCell>
+                  <Task defaultOpen={false}>
+                    <TaskTrigger title={`${node?.name || task.nodeId} · ${task.component}`} />
+                    <TaskContent>
+                      <TaskItem>{task.operation} · {new Date(task.startedAt).toLocaleTimeString('zh-CN')}</TaskItem>
+                      {(timelineRef.current[task.taskId] ?? []).map(event => <TaskItem key={event.eventId}>{STEP_LABELS[event.step] || event.step} · {event.message}</TaskItem>)}
+                    </TaskContent>
+                  </Task>
+                  <p className="text-xs text-muted-foreground">{STEP_LABELS[task.step] || task.step} · {task.message}</p>
+                  <Progress aria-label="部署进度" value={task.progress} className="mt-2" />
+                </TableCell>
+                <TableCell><StatusPill tone={tone}>{statusText}</StatusPill></TableCell>
+                <TableCell><div className="flex flex-wrap justify-end gap-1">
+                  {cancellable && <Button variant="outline" size="sm" onClick={() => cancelTask(task)}>取消</Button>}
+                  {(task.status === 'error' || task.status === 'cancelled') && <Button variant="outline" size="sm" onClick={() => retryTask(task)}>重试</Button>}
+                  <Button asChild variant="outline" size="sm"><Link to={`/logs?node=${encodeURIComponent(task.nodeId)}&task=${encodeURIComponent(task.taskId)}`}>日志</Link></Button>
+                </div></TableCell>
+              </TableRow>
             })}
-            {taskList.length === 0 ? <tr><td colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12, borderTop: '1px solid var(--border)' }}>暂无部署任务。任务创建后会持久化并在刷新后恢复。</td></tr> : null}
-          </tbody>
-        </table>
-      </section>
+            {!taskList.length && <TableRow><TableCell colSpan={3} className="p-6 text-center text-muted-foreground">
+              {deploymentsQuery.isPending ? '正在加载部署任务…' : deploymentsQuery.isError ? <Alert variant="destructive">部署任务加载失败 <Button size="sm" variant="outline" onClick={() => void deploymentsQuery.refetch()}>重试</Button></Alert> : '暂无部署任务。任务创建后会持久化并在刷新后恢复。'}
+            </TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </section>}
+
+      <Dialog open={Boolean(removal)} onOpenChange={open => { if (!open && !busy) setRemoval(null) }}>
+        <DialogContent><DialogHeader>
+          <DialogTitle>{removal?.force ? '强制删除服务器档案？' : '删除服务器档案？'}</DialogTitle>
+          <DialogDescription>{removal?.node.name} · {removal?.force ? '服务器仍标记为已安装 Agent。若已失联，可仅删除控制面档案，远端文件将保留。' : '此操作会删除控制面档案和 SSH 凭据。'}</DialogDescription>
+        </DialogHeader><DialogFooter>
+          <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => setRemoval(null)}>取消</Button>
+          <Button size="sm" variant="destructive" disabled={Boolean(busy)} onClick={remove}>{removal?.force ? '强制删除' : '确认删除'}</Button>
+        </DialogFooter></DialogContent>
+      </Dialog>
 
       {/* edit profile dialog */}
       <Dialog open={Boolean(editing)} onOpenChange={open => { if (!open) setEditing(null) }}>
@@ -635,7 +591,7 @@ function RuntimeRow({ name, tone, status, path, detail }: { name: string; tone: 
     <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card2)' }}>
       <div className="flex items-center justify-between gap-2">
         <span style={{ fontWeight: 600, fontSize: 12.5 }}>{name}</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 99, background: tone === 'muted' ? 'var(--card2)' : `var(--${tone}-bg)`, color: tone === 'muted' ? 'var(--muted-foreground)' : `var(--${tone})`, fontSize: 10.5, fontWeight: 600 }}>{status}</span>
+        <StatusPill tone={tone}>{status}</StatusPill>
       </div>
       <p className="signal-mono" style={{ margin: '4px 0 0', fontSize: 10.5, color: 'var(--muted-foreground)', wordBreak: 'break-all' }}>{path}</p>
       <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{detail}</p>

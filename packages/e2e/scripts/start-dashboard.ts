@@ -25,6 +25,7 @@ const harness = await createE2EHarness({ origin });
 const authValues = new Map<string, string>([['auth.yaml', JSON.stringify({ admin_token: 'e'.repeat(64), subscription_token: 'f'.repeat(64), subscription_required: false })]]);
 const auth = new AuthService({ kind: 'file', get: async key => authValues.get(key) ?? null, set: async (key, value) => { authValues.set(key, value); }, del: async key => { authValues.delete(key); }, listKeys: async prefix => [...authValues.keys()].filter(key => key.startsWith(prefix)), withLock: async (_key, fn) => fn() });
 
+await auth.setCredentials('dashboard-test', 'local-browser-test-password', 'init');
 
 function extendRoutes(routes: DashboardRouteRegistrar): void {
   routes.register({

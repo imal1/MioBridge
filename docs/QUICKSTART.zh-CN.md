@@ -10,32 +10,34 @@ sh install.sh
 miobridge doctor
 ```
 
-安装器准备依赖并启动控制台。主控可同时作为本机服务器，也可以使用 `--no-local-node` 只汇总远端来源。安装完成后按控制台引导继续。
-
-![安装后的首次使用引导](images/quickstart-welcome.png)
+安装器准备依赖并启动控制台。主控可同时作为本机服务器，也可以使用 `--no-local-node` 只汇总远端来源。安装完成后在服务器上初始化管理员账号。
 
 ## 2. 打开控制台并登录
 
-运行 `miobridge dashboard url` 获取地址，`miobridge auth show` 查看管理员令牌。浏览器输入令牌登录。需要开放控制台端口（默认 3000）和云安全组，推荐公网使用 HTTPS。
+在服务器上，以运行 Dashboard 的系统用户执行 `miobridge auth init`，输入管理员账号并两次输入密码。运行 `miobridge dashboard url` 查看地址，通过 HTTPS 打开控制台，使用刚设置的账号密码登录。直接打开管理页面时，登录后会回到该页面。忘记密码时执行 `miobridge auth reset-password`。
 
-![管理员登录](images/quickstart-login.png)
+![桌面端输入测试账号和密码](images/quickstart-login.png)
 
-## 3. 添加服务器
+![手机端输入测试账号和密码](images/quickstart-login-mobile.png)
 
-进入“服务器”→“添加服务器”，填写主机和 SSH 凭据。名称和地域标签可选。确认预检结果和指纹后，默认自动安装 Agent、检测协议内核、纳管并生成。没有协议内核时选择安装 sing-box/Xray/V2Ray；已有本机来源也可跳过添加远端。
+旧安装先执行 `miobridge upgrade`。使用 Nginx Basic Auth 的站点，先验证应用登录，再切换代理认证。[切换与回退步骤](DEPLOYMENT.md#从旧-nginx-basic-auth-升级)
 
-![添加服务器](images/quickstart-add-server.png)
+## 3. 添加订阅来源
+
+如果你已有上游 HTTP(S) 订阅地址，打开「管理 → 外部订阅源 → 添加外部源」，填写名称和地址并保存。使用自有服务器时，打开「管理 → 服务器 → 添加服务器」，填写主机和 SSH 凭据。名称和地域标签可选。确认预检结果和指纹后，默认自动安装 Agent、检测协议内核、纳管并生成。没有协议内核时选择安装 sing-box/Xray/V2Ray；已有本机来源也可跳过添加远端。
+
+![管理入口](images/issue-56/after-manage-desktop.png)
 
 ## 4. 检查订阅生成
 
-订阅页展示来源、缓存、任务阶段和生成结果。数量突降时查看差异，排查后再决定是否强制发布。可设置频率预设或高级 Cron，开关即时保存。
+在外部订阅源页面选择「生成订阅」，可查看每个来源的刷新结果、节点数和缓存状态。也可以从首页打开「手动生成」。在「管理 → 高级」中查看任务历史或调整定时策略。节点数突降时，先查看差异，再决定是否强制发布。
 
-![订阅生成和策略](images/quickstart-subscription.png)
+![生成后的来源和缓存状态](images/issue-57/external-sources-desktop.png)
 
 ## 5. 导入客户端
 
 先在配置页设置 `app.public_base_url` 为可访问的公网 HTTPS 地址。订阅页复制地址、扫描二维码或用客户端导入按钮；也可运行 `miobridge subscription url --qr`。新安装的链接包含独立订阅令牌，请不要公开分享。
 
-![订阅二维码和客户端导入](images/quickstart-import.png)
+![手机订阅首页](images/issue-56/after-home-mobile.png)
 
 后续问题见 [FAQ](FAQ.zh-CN.md)、[部署指南](DEPLOYMENT.md) 和 [故障排查](../TROUBLESHOOTING.zh-CN.md)。

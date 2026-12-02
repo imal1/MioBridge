@@ -44,6 +44,12 @@ function stubDependencies(): DashboardServerDependencies {
       updateSubscription: async () => ({ success: true, nodesCount: 0, errors: [] }),
       preflightSubscription: async () => ({ ok: true, issues: [] }),
       artifacts: { getFileContent: async () => 'artifact-body' },
+      externalSources: {
+        list: async () => [],
+        create: async () => ({ id: 'task-1' }),
+        update: async (id: string) => ({ id }),
+        remove: async () => true,
+      },
       config: { getSchema: () => [] },
       state: {
         get: async (key: string) => state.get(key) ?? null,

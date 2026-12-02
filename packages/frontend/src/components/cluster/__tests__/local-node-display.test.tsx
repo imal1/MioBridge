@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,7 +39,7 @@ describe('Default local node display', () => {
     })
     const { default: NodesPage } = await import('@/pages/nodes')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={client}><MemoryRouter><NodesPage /></MemoryRouter></QueryClientProvider>)
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/nodes"]}><Routes><Route path="/nodes/:nodeId?" element={<NodesPage />} /></Routes></MemoryRouter></QueryClientProvider>)
     // 本机是普通子节点：不被过滤、不带特殊徽标，走与其他节点相同的表格行。
     await screen.findByText('本机')
     expect(screen.getByText('127.0.0.1 · 本机')).toBeTruthy()
@@ -48,8 +48,8 @@ describe('Default local node display', () => {
     expect(screen.getByText('未安装')).toBeTruthy()
     expect(screen.getByText('在线')).toBeTruthy()
     expect(screen.getByText('本机', { exact: true })).toBeTruthy()
-    fireEvent.click(screen.getByText('东京节点').closest('tr')!)
-    fireEvent.click(screen.getByRole('button', { name: 'Agent' }))
+    fireEvent.click(screen.getByRole('link', { name: '东京节点' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Agent' }), { button: 0 })
     expect(screen.getByText('历史错误（当前已恢复）')).toBeTruthy()
   })
 
@@ -62,18 +62,18 @@ describe('Default local node display', () => {
     api.deleteNode
       .mockResolvedValueOnce({ success: false, error: '节点仍安装 Agent，请先在部署中心卸载', timestamp: '' })
       .mockResolvedValueOnce({ success: true, data: { nodeId: childNode.nodeId, deleted: true }, timestamp: '' })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { default: NodesPage } = await import('@/pages/nodes')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={client}><MemoryRouter><NodesPage /></MemoryRouter></QueryClientProvider>)
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/nodes"]}><Routes><Route path="/nodes/:nodeId?" element={<NodesPage />} /></Routes></MemoryRouter></QueryClientProvider>)
 
     const nodeName = await screen.findByText('东京节点')
-    fireEvent.click(nodeName.closest('tr')!)
+    fireEvent.click(nodeName)
     fireEvent.click(await screen.findByRole('button', { name: '删除' }))
 
-    await waitFor(() => expect(api.deleteNode).toHaveBeenNthCalledWith(1, childNode.nodeId, undefined))
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(api.deleteNode).toHaveBeenNthCalledWith(1, childNode.nodeId, false))
+    fireEvent.click(await screen.findByRole('button', { name: '强制删除' }))
     await waitFor(() => expect(api.deleteNode).toHaveBeenNthCalledWith(2, childNode.nodeId, true))
-    expect(confirm).toHaveBeenCalledTimes(2)
   })
 
   it.each([
@@ -89,11 +89,11 @@ describe('Default local node display', () => {
     })
     const { default: NodesPage } = await import('@/pages/nodes')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={client}><MemoryRouter><NodesPage /></MemoryRouter></QueryClientProvider>)
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/nodes"]}><Routes><Route path="/nodes/:nodeId?" element={<NodesPage />} /></Routes></MemoryRouter></QueryClientProvider>)
     const row = (await screen.findByText('东京节点')).closest('tr')!
     expect(within(row).getByText(label)).toBeTruthy()
-    fireEvent.click(row)
-    fireEvent.click(screen.getByRole('button', { name: 'Agent' }))
+    fireEvent.click(within(row).getByRole('link', { name: '东京节点' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Agent' }), { button: 0 })
     expect(screen.getByText(health === 'online' ? '历史错误（当前已恢复）' : '最近错误')).toBeTruthy()
     expect(screen.getByText(childNode.lastError)).toBeTruthy()
     expect(screen.getByLabelText('最近异常时间').getAttribute('datetime')).toBe('2026-09-24T00:00:02.000Z')

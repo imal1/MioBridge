@@ -65,8 +65,8 @@ test.describe('E17 · 配置导入与恢复边界', () => {
     await page.goto('/config');
     await expect(page.getByLabel('app.port')).toHaveValue('4402');
 
-    page.once('dialog', dialog => void dialog.dismiss());
     await page.getByRole('button', { name: '恢复 last-good' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '取消' }).click();
     await expect(page.getByLabel('app.port')).toHaveValue('4402');
     const state = await snapshot();
     expect(state.requests.filter(item => item.method === 'POST' && item.path === '/api/config/restore')).toEqual([]);
@@ -80,8 +80,8 @@ test.describe('E17 · 配置导入与恢复边界', () => {
     const before = await effectiveConfig(request);
     await control({ configRestoreFailure: true });
     await page.goto('/config');
-    page.once('dialog', dialog => void dialog.accept());
     await page.getByRole('button', { name: '恢复 last-good' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '确认恢复' }).click();
 
     await expect(page.getByText('配置操作失败')).toBeVisible();
     expect(await effectiveConfig(request)).toEqual(before);

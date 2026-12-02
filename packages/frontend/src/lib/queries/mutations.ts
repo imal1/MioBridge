@@ -105,7 +105,7 @@ export function useStartSubscriptionJob() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => apiService.startSubscriptionJob(),
-    onSuccess: () => invalidate(qc, [queryKeys.subscriptionJobs]),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.subscriptionJobs }),
   })
 }
 

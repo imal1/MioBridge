@@ -1,5 +1,5 @@
 import { useTheme } from "./ThemeProvider";
-import { Icon } from "@iconify/react";
+import { Moon, Sun } from "lucide-react";
 
 export default function ThemeToggle() {
   const { theme, toggleTheme } = useTheme();
@@ -18,7 +18,7 @@ export default function ThemeToggle() {
             : "opacity-0 -rotate-90 scale-50"
         }`}
       >
-        <Icon icon="ph:moon-light" className="w-4 h-4" />
+        <Moon className="w-4 h-4" />
       </span>
       <span
         className={`absolute transition-[transform,opacity] duration-700 ease-[var(--motion)] ${
@@ -27,7 +27,7 @@ export default function ThemeToggle() {
             : "opacity-0 rotate-90 scale-50"
         }`}
       >
-        <Icon icon="ph:sun-light" className="w-4 h-4" />
+        <Sun className="w-4 h-4" />
       </span>
     </button>
   );

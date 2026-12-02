@@ -37,7 +37,10 @@ export function createNodeDashboardDependencies(composition: NodeCoreComposition
     requestLogger: composition.logger,
     core: composition.core,
     subscription: {
-      async preflight() { return result(await subscriptions.preflight()); },
+      async preflight() {
+        const { snapshot, ...report } = await subscriptions.preflight();
+        return result(report);
+      },
       async start(idempotencyKey, force) { return result(await subscriptions.start({ ...(idempotencyKey ? { idempotencyKey } : {}), ...(force ? { force } : {}) })); },
       async list() { return result({ jobs: await subscriptions.list() }); },
       async get(jobId) { return result(await subscriptions.get(jobId)); },

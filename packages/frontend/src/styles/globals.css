@@ -466,37 +466,6 @@ button, input, textarea, select {
   color: #dceee0;
 }
 
-.signal-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.signal-table th,
-.signal-table td,
-.garden-table th,
-.garden-table td {
-  height: 48px;
-  border-bottom: 1px solid rgba(63,143,95,.13);
-  padding: 0 18px;
-  text-align: left;
-  font-size: 14px;
-}
-
-.dark .signal-table th,
-.dark .signal-table td,
-.dark .garden-table th,
-.dark .garden-table td {
-  border-bottom-color: rgba(255,255,255,.07);
-}
-
-.signal-table th,
-.garden-table th {
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 680;
-  letter-spacing: .03em;
-}
-
 .section-rule {
   position: relative;
   margin-bottom: 1.25rem;
@@ -512,30 +481,6 @@ button, input, textarea, select {
   height: 4px;
   border-radius: 999px;
   background: var(--primary);
-}
-
-.garden-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: .75rem;
-  margin-bottom: 1.25rem;
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 24px;
-  box-shadow: var(--shadow-card);
-  animation: signal-rise 620ms var(--motion) both;
-}
-
-.garden-alert-success {
-  color: var(--success);
-  border-color: var(--success-border);
-  background: var(--success-bg);
-}
-
-.garden-alert-danger {
-  color: var(--danger);
-  border-color: var(--danger-border);
-  background: var(--danger-bg);
 }
 
 .desktop-offset {
@@ -568,12 +513,6 @@ button, input, textarea, select {
   }
   .signal-core {
     border-radius: 20px;
-  }
-  .signal-table th,
-  .signal-table td,
-  .garden-table th,
-  .garden-table td {
-    padding-inline: 12px;
   }
 }
 
@@ -658,25 +597,6 @@ button, input, textarea, select {
   box-shadow: var(--shadow-compact);
 }
 
-.mb-table { width: 100%; border-collapse: collapse; }
-.mb-th {
-  font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
-  color: var(--muted-foreground); border-bottom: 1px solid var(--border);
-}
-.mb-hover:hover { background: var(--card2); }
-
-.mb-pill-btn {
-  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px;
-  border-radius: 99px; font-weight: 600; font-size: 12.5px; cursor: pointer;
-  font-family: inherit; border: 1px solid var(--border); background: var(--card);
-  color: var(--foreground); transition: background .2s;
-}
-.mb-pill-btn:hover { background: var(--card2); }
-.mb-pill-btn.primary {
-  border: none; background: var(--primary); color: var(--primary-foreground);
-  box-shadow: 0 8px 22px rgba(63, 143, 95, .25);
-}
-.mb-pill-btn.primary:hover { background: var(--primary); }
 
 /* Mobile: drop the fixed rail, hand off to drawer */
 @media (max-width: 1023px) {

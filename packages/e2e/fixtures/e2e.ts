@@ -48,7 +48,10 @@ export const test = base.extend<HarnessFixtures>({
       }
       await route.abort('blockedbyclient');
     });
-    await context.request.post(`${allowedOrigin}/api/auth/login`, { data: { token: 'e'.repeat(64) } });
+    const login = await context.request.post(`${allowedOrigin}/api/auth/login`, {
+      data: { username: 'dashboard-test', password: 'local-browser-test-password' },
+    });
+    await assertControlResponse(login, 'log in to dashboard');
     await use(context);
   },
 

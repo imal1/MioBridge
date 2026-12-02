@@ -1,14 +1,14 @@
-import { Icon } from '@iconify/react'
+import { type LucideIcon } from 'lucide-react'
 
 interface StatCardProps {
   label: string
   value: string | number
   sub?: string
-  icon: string
+  icon: LucideIcon
   status: 'success' | 'warning' | 'danger' | 'info'
 }
 
-export default function StatCard({ label, value, sub, icon, status }: StatCardProps) {
+export default function StatCard({ label, value, sub, icon: Icon, status }: StatCardProps) {
   const iconColor = {
     success: 'var(--fern)',
     warning: 'var(--marigold)',
@@ -33,7 +33,7 @@ export default function StatCard({ label, value, sub, icon, status }: StatCardPr
           )}
         </div>
         <div className="flex-shrink-0 w-9 h-9 rounded-2xl flex items-center justify-center" style={{ backgroundColor: 'var(--muted)' }}>
-          <Icon icon={icon} className="w-[18px] h-[18px]" style={{ color: iconColor }} />
+          <Icon className="w-[18px] h-[18px]" style={{ color: iconColor }} />
         </div>
       </div>
     </div>

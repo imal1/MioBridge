@@ -1,5 +1,5 @@
 import { useLocation } from 'react-router-dom'
-import { Icon } from '@iconify/react'
+import { Activity, Menu } from 'lucide-react'
 import ThemeToggle from '@/components/ThemeToggle'
 import { useAppContext } from '@/context/AppContext'
 import { PAGE_TITLES } from './navigation'
@@ -25,11 +25,11 @@ export default function MobileHeader() {
         style={{ color: 'var(--foreground)', background: 'transparent', border: 'none', cursor: 'pointer' }}
         aria-label="打开菜单"
       >
-        <Icon icon="ph:list-light" className="w-5 h-5" />
+        <Menu className="w-5 h-5" />
       </button>
 
       <div className="flex items-center gap-1.5">
-        <Icon icon="ph:wave-sine-light" className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+        <Activity className="w-4 h-4" style={{ color: 'var(--primary)' }} />
         <span
           className="font-semibold text-sm"
           style={{ fontFamily: 'var(--font-display)', color: 'var(--foreground)' }}

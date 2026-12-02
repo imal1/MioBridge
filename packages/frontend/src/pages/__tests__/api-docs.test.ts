@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import { canOpenEndpoint, readOpenApiEndpoints } from '../api-docs'
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import ApiDocsPage, { canOpenEndpoint, readOpenApiEndpoints } from '../api-docs'
+
+vi.mock('@/lib/queries', () => ({ useOpenApi: () => ({
+  data: { paths: { '/health': { get: { summary: '健康检查' } }, '/api/jobs': { post: { summary: '创建任务' } } },
+    servers: [{ url: 'https://example.test' }] },
+  isPending: false, isFetching: false,
+}) }))
 
 describe('API 文档契约映射', () => {
   it('只从 OpenAPI paths 生成端点并保留 tag 与响应', () => {
@@ -20,6 +29,21 @@ describe('API 文档契约映射', () => {
     ])
     expect(endpoints[0].tag).toBe('Nodes')
     expect(endpoints[1].operation.responses?.[202]?.description).toBe('已接收')
+  })
+
+  it('展开的按钮关联对应命令，切换端点时收起此前的内容', () => {
+    render(createElement(ApiDocsPage))
+    const health = screen.getByRole('button', { name: /GET.*\/health/ })
+    const jobs = screen.getByRole('button', { name: /POST.*\/api\/jobs/ })
+    fireEvent.click(health)
+    expect(health.getAttribute('aria-expanded')).toBe('true')
+    expect(document.getElementById(health.getAttribute('aria-controls')!)?.textContent).toContain("curl -fsS 'https://example.test/health'")
+    expect(screen.getByRole('link', { name: '打开 GET' }).getAttribute('href')).toBe('https://example.test/health')
+
+    fireEvent.click(jobs)
+    expect(health.getAttribute('aria-expanded')).toBe('false')
+    expect(document.getElementById(jobs.getAttribute('aria-controls')!)?.textContent).toContain("curl -fsS -X POST 'https://example.test/api/jobs'")
+    expect(screen.queryByRole('link', { name: '打开 GET' })).toBeNull()
   })
 
   it('只有 GET 端点允许在文档页打开', () => {

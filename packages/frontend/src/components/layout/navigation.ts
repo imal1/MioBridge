@@ -1,3 +1,5 @@
+import { Earth, Gauge, RefreshCw, Server, SlidersHorizontal, SquareTerminal, type LucideIcon } from 'lucide-react'
+
 export type NavIcon = 'overview' | 'subscription' | 'nodes' | 'logs' | 'config' | 'api'
 
 export interface NavItem { href: string; icon: NavIcon; label: string; badge?: string }
@@ -18,13 +20,13 @@ export const NAV_SYSTEM: NavItem[] = [
 
 export const NAV_ITEMS: NavItem[] = [...NAV_MAIN, ...NAV_SYSTEM]
 
-export const NAV_ICONS: Record<NavIcon, string> = {
-  overview: 'ph:gauge-light',
-  nodes: 'ph:hard-drives-light',
-  subscription: 'ph:arrows-clockwise-light',
-  logs: 'ph:terminal-window-light',
-  config: 'ph:sliders-horizontal-light',
-  api: 'ph:globe-hemisphere-west-light',
+export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
+  overview: Gauge,
+  nodes: Server,
+  subscription: RefreshCw,
+  logs: SquareTerminal,
+  config: SlidersHorizontal,
+  api: Earth,
 }
 
 export const PAGE_TITLES: Record<string, string> = {

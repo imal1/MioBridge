@@ -1,14 +1,15 @@
 import { memo } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Icon } from '@iconify/react'
+import { Activity, Moon, Sun } from 'lucide-react'
 import { useTheme } from '@/components/ThemeProvider'
 import { useStatus, useClusterStatus } from '@/lib/queries'
 import { NAV_MAIN, NAV_SYSTEM, NAV_ICONS, type NavItem } from './navigation'
 
 function NavButton({ item, active, iconSize }: { item: NavItem; active: boolean; iconSize: number }) {
+  const NavIcon = NAV_ICONS[item.icon]
   return (
     <Link to={item.href} className={`mb-nav-btn${active ? ' active' : ''}`}>
-      <Icon icon={NAV_ICONS[item.icon]} style={{ fontSize: iconSize }} />
+      <NavIcon size={iconSize} />
       <span>{item.label}</span>
       {item.badge ? (
         <span
@@ -30,6 +31,7 @@ const Sidebar = memo(function Sidebar() {
   const location = useLocation()
   const { theme, toggleTheme } = useTheme()
   const isDark = theme === 'dark'
+  const ThemeIcon = isDark ? Sun : Moon
   // 与 Dashboard 共享 key，常驻侧栏与当前页合并为单次请求。
   const status = useStatus()
   const cluster = useClusterStatus()
@@ -56,7 +58,7 @@ const Sidebar = memo(function Sidebar() {
             background: 'var(--card2)', color: 'var(--primary)',
           }}
         >
-          <Icon icon="ph:wave-sine-light" style={{ fontSize: 19 }} />
+          <Activity size={19} />
         </span>
         <span style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-.01em', color: 'var(--foreground)' }}>
           MioBridge
@@ -114,7 +116,7 @@ const Sidebar = memo(function Sidebar() {
           className="mb-nav-btn"
           style={{ height: 30, border: '1px solid var(--border)', borderRadius: 10, fontSize: 11.5, fontWeight: 400, color: 'var(--muted-foreground)' }}
         >
-          <Icon icon={isDark ? 'ph:sun-light' : 'ph:moon-light'} style={{ fontSize: 14 }} />
+          <ThemeIcon size={14} />
           {isDark ? '浅色模式' : '深色模式'}
         </button>
       </div>

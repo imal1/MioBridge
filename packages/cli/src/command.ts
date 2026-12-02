@@ -55,6 +55,7 @@ export interface CliDependencies {
   readonly readTextFile?: (path: string) => Promise<string>;
   readonly writeTextFile?: (path: string, content: string) => Promise<void>;
   readonly signal?: AbortSignal;
+  readonly configureCredentials?: (mode: 'init' | 'reset') => Promise<void>;
   readonly setup?: Pick<DependencySetupService, 'run'>;
   readonly localNode?: Pick<LocalNodeConfigurationService, 'configure' | 'agentConfig'>;
   readonly maintenance?: {
@@ -80,6 +81,7 @@ export interface CliDependencies {
 type ParsedCommand =
   | { readonly kind: 'help' }
   | { readonly kind: 'version' }
+  | { readonly kind: 'auth-credentials'; readonly mode: 'init' | 'reset' }
   | { readonly kind: 'update'; readonly json: boolean }
   | { readonly kind: 'setup'; readonly assumeYes: boolean; readonly localNode?: boolean }
   | { readonly kind: 'nodes-configure'; readonly localNode?: boolean }
@@ -130,6 +132,8 @@ Commands:
   nodes list [--json] List server IDs, names, addresses and Agent versions
   dashboard restart Restart the dashboard service
   dashboard url    Print the dashboard address
+  auth init        Set the dashboard administrator username and password
+  auth reset-password  Reset the administrator credentials and invalidate browser sessions
   auth show        Print the administrator token and subscription address
   auth rotate [--subscription] Rotate administrator or subscription token
   subscription url [--qr] Print subscription address and optional terminal QR
@@ -179,6 +183,8 @@ export const chineseHelpText = `MioBridge ${CLI_VERSION}
   dashboard foreground|start|stop|restart    前台运行或管理控制台服务
   dashboard status [--json]                  查看服务状态和地址
   dashboard url                             显示控制台地址
+  auth init                                 初始化控制台管理员账号和密码
+  auth reset-password                       重置管理员凭据并使已有浏览器会话失效
   auth show                                 显示管理员令牌和订阅地址
   auth rotate [--subscription]               轮换管理员或订阅令牌
   subscription url [--qr]                    显示订阅地址或终端二维码
@@ -204,6 +210,10 @@ export function parseCommand(args: readonly string[]): ParsedCommand {
   if (args[0] === '-v' || args[0] === '--version' || args[0] === 'version') {
     if (args.length > 1) throw new Error(`Unexpected argument: ${args[1]}`);
     return { kind: 'version' };
+  }
+  if (args[0] === 'auth' && (args[1] === 'init' || args[1] === 'reset-password')) {
+    if (args.length !== 2) throw new Error(`Usage: miobridge auth ${args[1]}`);
+    return { kind: 'auth-credentials', mode: args[1] === 'init' ? 'init' : 'reset' };
   }
   if (args[0] === 'update') {
     if (args.length === 1) return { kind: 'update', json: false };
@@ -464,6 +474,14 @@ export async function runCli(args: readonly string[], dependencies: CliDependenc
   }
 
   try {
+    if (command.kind === 'auth-credentials') {
+      if (!dependencies.configureCredentials) throw new Error('Credential prompt is unavailable');
+      await dependencies.configureCredentials(command.mode);
+      dependencies.output.stdout(command.mode === 'init'
+        ? localized('Administrator login initialized.', '管理员登录已初始化。')
+        : localized('Administrator credentials reset. Sign in again on all browsers.', '管理员凭据已重置，请在所有浏览器中重新登录。'));
+      return 0;
+    }
     if (command.kind === 'setup') {
       if (!dependencies.setup) throw new Error('Setup adapters are unavailable');
       const dependenciesStatus = formatSetupStatus(await dependencies.setup.run({ assumeYes: command.assumeYes }));

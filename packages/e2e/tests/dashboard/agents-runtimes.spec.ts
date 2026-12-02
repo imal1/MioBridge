@@ -1,17 +1,4 @@
-/**
- * Agent maintenance and protocol-runtime coverage.
- *
- * These used to drive standalone /agents and /runtimes pages. Both routes now
- * redirect to /nodes (and the redirect drops the query string), because each
- * former page became a tab on the node detail panel: 概览 / 部署 / Agent / 运行时.
- * The specs therefore navigate to /nodes?node=<id> and open the tab.
- *
- * Assertions for controls the redesign removed are gone rather than reworded:
- * per-kernel start/stop/restart buttons, the 目标节点 selector, the per-kernel
- * detail cards that exposed 二进制路径, and the 前往部署 / 修复/升级/卸载 links.
- * The API-boundary assertions those tests carried are kept wherever the current
- * UI still reaches the same endpoint.
- */
+/** Agent maintenance and protocol runtime tabs on the dedicated node detail page. */
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/e2e.js';
 
@@ -20,16 +7,12 @@ type DetailTab = '概览' | '部署' | 'Agent' | '运行时';
 const READY_NAME = '上海边缘节点';
 const EMPTY_NAME = '待部署节点';
 
-/** The detail panel is the card carrying the selected node's name as a heading;
- *  the node table is the other `.mb-card` and only holds it as plain text. */
-function detailPanel(page: Page, nodeName: string): Locator {
-  return page.locator('.mb-card').filter({ has: page.getByRole('heading', { name: nodeName, exact: true }) });
-}
-
 async function openNode(page: Page, nodeId: string, nodeName: string, tab: DetailTab): Promise<Locator> {
-  await page.goto(`/nodes?node=${encodeURIComponent(nodeId)}`);
-  const panel = detailPanel(page, nodeName);
-  await panel.getByRole('button', { name: tab, exact: true }).click();
+  await page.goto(`/nodes/${encodeURIComponent(nodeId)}`);
+  const panel = page.getByRole('main');
+  await expect(panel.getByRole('heading', { name: nodeName, exact: true })).toBeVisible();
+  await expect(panel.getByRole('table', { name: '服务器列表' })).toHaveCount(0);
+  await panel.getByRole('tab', { name: tab, exact: true }).click();
   return panel;
 }
 
@@ -75,7 +58,7 @@ test.describe('E07 · Agent 运行维护', () => {
   test('未部署 Agent 没有运行维护按钮，只留部署标签作为恢复路径', async ({ page }) => {
     const panel = await openNode(page, 'node-empty', EMPTY_NAME, 'Agent');
     await expect(panel.getByRole('button', { name: /^(启动|停止|重启|健康检查)$/ })).toHaveCount(0);
-    await expect(panel.getByRole('button', { name: '部署', exact: true })).toBeVisible();
+    await expect(panel.getByRole('tab', { name: '部署', exact: true })).toBeVisible();
   });
 
   test('Agent API 业务失败必须展示错误且不伪装成功', async ({ page, control }) => {
@@ -173,7 +156,7 @@ test.describe('E07 · Agent 运行维护', () => {
     ]);
     expect(state.nodes.find(node => node.nodeId === 'node-ready')).toMatchObject({ agent: { serviceMode: 'system', runtimeUser: 'agent-runner' } });
     await page.reload();
-    await panel.getByRole('button', { name: 'Agent', exact: true }).click();
+    await panel.getByRole('tab', { name: 'Agent', exact: true }).click();
     await expect(maintenance).toContainText('系统级服务');
     await expect(maintenance.getByRole('button', { name: '迁移至系统级服务', exact: true })).toHaveCount(0);
   });

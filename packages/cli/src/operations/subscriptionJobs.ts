@@ -1,4 +1,4 @@
-import { PublicationBlockedError, type SourceCollection, validateSchedule, nextScheduledRun } from '@miobridge/core';
+import { PublicationBlockedError, type SourceCollection, type ExternalSource, validateSchedule, nextScheduledRun } from '@miobridge/core';
 import { randomUUID } from 'node:crypto';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ export type SubscriptionJobStep = 'collect' | 'parse' | 'deduplicate' | 'encode'
 
 export interface SubscriptionJob {
   readonly diff?: { added: string[]; removed: string[] };
+  readonly externalSources?: readonly ExternalSource[];
   readonly force?: boolean;
   readonly id: string;
   readonly idempotencyKey: string;
@@ -113,7 +114,8 @@ export class SubscriptionJobService {
     const job: SubscriptionJob = {
       force: input.force === true, id, idempotencyKey, actorRole: 'admin', status: 'queued', step: 'collect', progress: 0,
       message: '订阅生成任务已进入队列', sourcesTotal: preflight.sourcesTotal,
-      sourcesSucceeded: preflight.sourcesTotal, nodesGenerated: 0,
+      sourcesSucceeded: preflight.sourcesSucceeded ?? preflight.sourcesTotal, nodesGenerated: 0,
+      ...(preflight.externalSources ? { externalSources: preflight.externalSources } : {}),
       warnings: [...preflight.warnings, ...nodeDropWarning], errors: [], createdAt: this.now().toISOString(),
       ...(input.retryOf ? { retryOf: input.retryOf } : {}),
       ...(input.retryAttempt !== undefined ? { retryAttempt: input.retryAttempt } : {}),
@@ -253,6 +255,7 @@ export class SubscriptionJobService {
       await this.patch(jobId, {
         status, step: 'done', progress: 100,
         message: status === 'succeeded' ? '订阅生成完成' : '订阅部分生成成功',
+        ...(result.externalSources ? { externalSources: result.externalSources } : {}),
         nodesGenerated: result.nodesCount, ...(result.diff ? { diff: result.diff } : {}),
         warnings: allWarnings,
         errors: result.errors ?? [], backupId: result.backupCreated, finishedAt: this.now().toISOString(),

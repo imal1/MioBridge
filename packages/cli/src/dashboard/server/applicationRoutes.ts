@@ -152,6 +152,24 @@ export function registerApplicationRoutes(registrar: DashboardRouteRegistrar, de
     await sendResult(req, res, await deps.operations.preflightNode({ nodeId: req.params.id }));
   });
 
+  route(registrar, 'GET', '/api/subscription-sources', async (req, res) => {
+    res.json(envelope(req, { sources: await deps.core.externalSources.list() }));
+  });
+  route(registrar, 'POST', '/api/subscription-sources', async (req, res) => {
+    const source = await deps.core.externalSources.create(sourceInput(req.body));
+    res.status(201).json(envelope(req, { source }));
+  });
+  route(registrar, 'PATCH', '/api/subscription-sources/:id', async (req, res) => {
+    const source = await deps.core.externalSources.update(req.params.id!, sourceInput(req.body));
+    if (!source) return sendError(req, res, 'SOURCE_NOT_FOUND', '订阅来源不存在', false, 404);
+    res.json(envelope(req, { source }));
+  });
+  route(registrar, 'DELETE', '/api/subscription-sources/:id', async (req, res) => {
+    const id = req.params.id!;
+    if (!await deps.core.externalSources.remove(id)) return sendError(req, res, 'SOURCE_NOT_FOUND', '订阅来源不存在', false, 404);
+    res.json(envelope(req, { id }));
+  });
+
   route(registrar, 'POST', '/api/subscription-jobs/preflight', async (req, res) => {
     await sendResult(req, res, await deps.subscription.preflight());
   });
@@ -374,6 +392,14 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function sourceInput(value: unknown): Record<string, unknown> {
+  const input = object(value);
+  if (Object.keys(input).some(key => !Object.hasOwn(SOURCE_INPUT_PROPERTIES, key))) {
+    throw new Error('请求包含不支持的订阅来源字段');
+  }
+  return input;
+}
+
 function string(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) throw fieldError(field, `缺少字段: ${field}`);
   return value.trim();
@@ -516,6 +542,10 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     ['Deployments', 'GET', '/api/deployments/{id}/events', '订阅部署 SSE 事件'],
     ['Deployments', 'GET', '/api/deployments/{id}/logs', '读取部署任务日志'],
     ['Deployments', 'GET', '/api/deployments/agent/manual-config', '下载手动安装 Agent 配置'],
+    ['Subscriptions', 'GET', '/api/subscription-sources', '列出外部订阅来源'],
+    ['Subscriptions', 'POST', '/api/subscription-sources', '创建外部订阅来源'],
+    ['Subscriptions', 'PATCH', '/api/subscription-sources/{id}', '更新外部订阅来源'],
+    ['Subscriptions', 'DELETE', '/api/subscription-sources/{id}', '删除外部订阅来源'],
     ['Subscriptions', 'POST', '/api/subscription-jobs/preflight', '预检订阅来源'],
     ['Subscriptions', 'POST', '/api/subscription-jobs', '创建正式订阅任务'],
     ['Subscriptions', 'GET', '/api/subscription-jobs', '查询订阅任务历史'],
@@ -561,7 +591,15 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
   return {
     openapi: '3.1.0', info: { title: 'MioBridge API', version: CLI_VERSION },
     servers: [{ url: `http://${header(req, 'host') ?? 'localhost'}` }],
+    components: {
+      securitySchemes: {
+        adminToken: { type: 'http', scheme: 'bearer' },
+        adminSession: { type: 'apiKey', in: 'cookie', name: 'miobridge_session' },
+      },
+      schemas: { Source: SOURCE_SCHEMA },
+    },
     paths: paths.reduce<Record<string, Record<string, unknown>>>((document, [tag, method, path, summary]) => {
+      const sourceRoute = path.startsWith('/api/subscription-sources');
       const accepted = method === 'POST' && (path === '/api/deployments' || path === '/api/subscription-jobs');
       const body = requestBodyFor(method, path);
       document[path] = {
@@ -570,7 +608,8 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
           tags: [tag], summary, ...(tag === 'Deprecated' ? { deprecated: true } : {}),
           parameters: parametersFor(method, path),
           ...(body ? { requestBody: body } : {}),
-          responses: {
+          ...(sourceRoute ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
+          responses: sourceRoute ? sourceResponses(method) : {
             [accepted ? 202 : 200]: { description: accepted ? '任务已接受并进入队列' : '成功' },
             400: { description: '请求字段无效' },
             500: { description: '服务端处理失败' },
@@ -662,6 +701,41 @@ function objectSchema(properties: Record<string, unknown>, required?: string[]):
   return { type: 'object', properties, ...(required?.length ? { required } : {}) };
 }
 
+const SOURCE_INPUT_PROPERTIES = {
+  name: { type: 'string', minLength: 1 },
+  url: { type: 'string', format: 'uri', writeOnly: true },
+  enabled: { type: 'boolean' },
+};
+
+const sourceProperties = {
+  id: STRING_SCHEMA, name: STRING_SCHEMA, enabled: { type: 'boolean' },
+  maskedUrl: { type: 'string', description: '只显示协议、主机、可选端口及 /…' },
+  status: { type: 'string', enum: ['pending', 'success', 'cached', 'failed', 'disabled'] },
+  lastAttemptAt: { type: ['string', 'null'], format: 'date-time' },
+  lastSuccessAt: { type: ['string', 'null'], format: 'date-time' },
+  nodeCount: { type: 'integer' }, usedCache: { type: 'boolean' }, error: { type: ['string', 'null'] },
+  skippedCount: { type: 'integer' },
+  skipReasons: { type: 'array', items: objectSchema({ reason: STRING_SCHEMA, count: { type: 'integer' } }, ['reason', 'count']) },
+};
+const SOURCE_SCHEMA = objectSchema(sourceProperties, Object.keys(sourceProperties));
+
+function sourceResponses(method: string): Record<string, unknown> {
+  const source = { $ref: '#/components/schemas/Source' };
+  const data = method === 'GET' ? objectSchema({ sources: { type: 'array', items: source } }, ['sources'])
+    : method === 'DELETE' ? objectSchema({ id: STRING_SCHEMA }, ['id']) : objectSchema({ source }, ['source']);
+  const schema = objectSchema({
+    success: { const: true }, data, timestamp: { type: 'string', format: 'date-time' },
+    requestId: STRING_SCHEMA, role: { const: 'admin' },
+  }, ['success', 'data', 'timestamp', 'requestId', 'role']);
+  return {
+    [method === 'POST' ? 201 : 200]: { description: '成功', content: { 'application/json': { schema } } },
+    401: { description: '需要管理员登录' },
+    ...(method !== 'GET' ? { 403: { description: '跨站请求被拒绝' } } : {}),
+    ...(method === 'POST' || method === 'PATCH' ? { 400: { description: '请求字段无效' } } : {}),
+    ...(method === 'PATCH' || method === 'DELETE' ? { 404: { description: '订阅来源不存在' } } : {}),
+  };
+}
+
 const SSH_PROPERTIES = {
   sshUser: { type: 'string', description: 'SSH 登录用户' },
   sshPort: { type: 'integer', minimum: 1, maximum: 65535, description: 'SSH 端口' },
@@ -735,6 +809,13 @@ const REQUEST_BODIES: Record<string, Record<string, unknown>> = {
       preserveData: { type: 'boolean', description: '卸载时保留数据与日志，默认 true' },
     }),
   }, ['nodeId', 'component', 'operation'])),
+  'POST /api/subscription-sources': jsonBody('创建来源，下次生成时采集', true, {
+    ...objectSchema({ ...SOURCE_INPUT_PROPERTIES, enabled: { type: 'boolean', default: true } }, ['name', 'url']),
+    additionalProperties: false,
+  }),
+  'PATCH /api/subscription-sources/{id}': jsonBody('只提交需要更改的字段，保留原地址时省略 url', true, {
+    ...objectSchema(SOURCE_INPUT_PROPERTIES), additionalProperties: false,
+  }),
   'POST /api/artifacts/validate': jsonBody('验证正式产物', false, objectSchema({ name: STRING_SCHEMA })),
   'PUT /api/subscription-policy': jsonBody('保存定时生成与状态阈值策略', true, objectSchema({
     enabled: { type: 'boolean' },

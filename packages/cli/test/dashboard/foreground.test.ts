@@ -88,6 +88,16 @@ describe('dashboard foreground lifecycle', () => {
     }
     expect((await fetch(`http://127.0.0.1:${port}/api/status`)).status).toBe(401);
     const auth = await new AuthService(composition.core.state).ensure();
+    for (const [method, path] of [
+      ['GET', '/api/subscription-sources'], ['POST', '/api/subscription-sources'],
+      ['PATCH', '/api/subscription-sources/sample'], ['DELETE', '/api/subscription-sources/sample'],
+    ] as const) {
+      for (const authorization of [{}, { Authorization: `Bearer ${auth.subscription_token}` }]) {
+        const denied = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: authorization });
+        expect(denied.status).toBe(401);
+        expect(await denied.json()).toMatchObject({ success: false, error: { code: 'UNAUTHORIZED' } });
+      }
+    }
     const headers = { Authorization: `Bearer ${auth.admin_token}` };
     expect((await fetch(`http://127.0.0.1:${port}/api/status`, { headers })).status).toBe(200);
     expect((await fetch(`http://127.0.0.1:${port}/api/cluster/status`, { headers })).status).toBe(200);

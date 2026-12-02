@@ -1,17 +1,20 @@
+import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
+import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogHeader, DialogDescription, DialogFooter, DialogClose } from '@/components/ui/dialog'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { StatusPill } from '@/components/shared/Compact'
 import { errorMessage as message } from '@/lib/errorMessage';
-import { SubscriptionLinks } from '@/components/SubscriptionLinks';
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Icon } from '@iconify/react'
+import { CircleAlert, CircleCheck, CirclePlay } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { streamServerEvents } from '@/lib/sse'
 import {
   queryKeys, useArtifacts, useClusterStatus, useRetrySubscriptionJob, useStartSubscriptionJob,
-  useStatus, useSubscriptionJobs, useSubscriptionPolicy, useSubscriptionPreflight, useUpdateSubscriptionPolicy,
+  useStatus, useSubscriptionJobs, useSubscriptionPolicy, useSubscriptionPreflight,
 } from '@/lib/queries'
-import type { ArtifactState, SubscriptionJob, SubscriptionPolicy } from '@/lib/types'
+import type { ArtifactState, SubscriptionJob } from '@/lib/types'
 import PageHeader from '@/components/shared/PageHeader'
 
 const STEP_LABELS: Record<SubscriptionJob['step'], string> = {
@@ -47,12 +50,12 @@ export default function SubscriptionPage() {
   const artifactsQuery = useArtifacts()
   const statusQuery = useStatus()
   const policyQuery = useSubscriptionPolicy()
-  const updatePolicy = useUpdateSubscriptionPolicy()
   const startJob = useStartSubscriptionJob()
   const retryJob = useRetrySubscriptionJob()
 
   const cluster = clusterQuery.data ?? null
   const preflight = preflightQuery.data ?? null
+  const PreflightIcon = preflight?.ready ? CircleCheck : CircleAlert
   const jobs = useMemo(() => jobsQuery.data ?? [], [jobsQuery.data])
   const artifacts = artifactsQuery.data ?? []
   const status = statusQuery.data ?? null
@@ -104,29 +107,7 @@ export default function SubscriptionPage() {
     } catch (caught) { const d = caught instanceof Error ? caught.message : '无法按原输入重试'; setError(d); toast.error('任务重试失败', { description: d }) }
   }, [retryJob])
 
-  // ---- schedule policy (local editable copy) ----
-  const [policy, setPolicy] = useState<SubscriptionPolicy | null>(null)
-  const [retryText, setRetryText] = useState('')
-  const [freshnessText, setFreshnessText] = useState('')
-  const [dropText, setDropText] = useState('')
-  useEffect(() => { if (policyQuery.data && !policy) {
-    setPolicy(policyQuery.data); setRetryText(policyQuery.data.retryDelaysMinutes.join(', '))
-    setFreshnessText(String(policyQuery.data.freshnessHours)); setDropText(String(policyQuery.data.nodeDropPercent))
-  } }, [policyQuery.data, policy])
-  const savePolicy = useCallback(async () => {
-    if (!policy) return
-    try {
-      const retryDelaysMinutes = retryText.trim() ? retryText.split(',').map(value => {
-        if (!value.trim() || !Number.isFinite(Number(value)) || Number(value) < 0) throw new Error('请输入以逗号分隔的非负分钟数')
-        return Number(value)
-      }) : []
-      if (!freshnessText.trim() || !dropText.trim() || !Number.isFinite(Number(freshnessText)) || !Number.isFinite(Number(dropText))) throw new Error('请输入有效数值')
-      const r = await updatePolicy.mutateAsync({ ...policy, freshnessHours: Number(freshnessText), nodeDropPercent: Number(dropText), retryDelaysMinutes })
-      if (!r.success) throw new Error(message(r.error, '策略保存失败'))
-      toast.success('定时生成策略已保存')
-    } catch (caught) { const d = caught instanceof Error ? caught.message : '策略保存失败'; setError(d); toast.error('策略保存失败', { description: d }) }
-  }, [policy, retryText, freshnessText, dropText, updatePolicy])
-
+  const policy = policyQuery.data
   // ---- health checks ----
   const allExist = artifacts.length > 0 && artifacts.every(a => a.exists)
   const [last, prev] = jobs.filter(j => j.status === 'succeeded' || j.status === 'partial')
@@ -142,53 +123,50 @@ export default function SubscriptionPage() {
 
   return (
     <>
-      <SubscriptionLinks />
       <PageHeader
-        title="订阅"
-        description="生成、健康状态与定时策略。订阅文件的预览与下载在总览页。"
+        title="订阅生成"
+        description="检查来源、生成订阅并查看任务历史。"
         actions={(
-          <button onClick={generate} disabled={loading || !preflight?.ready || activeJobs.length > 0} className="mb-pill-btn primary">
+          <Button size="sm" onClick={generate} disabled={loading || !preflight?.ready || activeJobs.length > 0}>
             {/* 按钮被 preflight.ready 把着，预检没回来之前它是禁用的。标签必须说明原因，
                 否则用户只会看到一个「创建生成任务」按钮点了没反应。 */}
-            <Icon icon="ph:play-circle-light" style={{ fontSize: 15 }} />
+            <CirclePlay size={15} />
             {loading ? '创建中…'
               : activeJobs.length ? '生成任务执行中'
               : preflightQuery.isPending ? '预检中…'
               : preflightQuery.isError ? '预检失败'
               : !preflight?.ready ? '预检未通过'
               : '创建生成任务'}
-          </button>
+          </Button>
         )}
       />
 
       {error ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 12, marginBottom: 12 }}>
-          <Icon icon="ph:warning-circle-light" className="mt-0.5 size-5 shrink-0" />
+        <Alert variant="destructive" className="mb-3">
+          <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div><p className="font-semibold">订阅任务失败</p><p className="text-xs">{error}</p></div>
-        </div>
+        </Alert>
       ) : null}
+      {preflightQuery.isError && <Alert variant="destructive">{message(preflightQuery.error, '预检失败')}</Alert>}
       {streamBroken ? (
-        <div className="garden-alert garden-alert-danger" style={{ borderRadius: 12, marginBottom: 12, alignItems: 'center' }}>
-          <Icon icon="ph:warning-circle-light" className="size-5 shrink-0" />
+        <Alert variant="destructive" className="mb-3">
+          <CircleAlert className="size-5 shrink-0" />
           <div className="flex flex-wrap items-center gap-3"><span className="text-xs">进度连接中断；任务仍在服务端执行。</span>
-            <button className="mb-pill-btn" style={{ height: 26, fontSize: 11 }} onClick={() => { setStreamBroken(false); setStreamAttempt(v => v + 1); refresh().catch(() => {}) }}>重新连接</button>
+            <Button size="sm" variant="outline" onClick={() => { setStreamBroken(false); setStreamAttempt(v => v + 1); refresh().catch(() => {}) }}>重新连接</Button>
           </div>
-        </div>
+        </Alert>
       ) : null}
 
       {preflight ? (
-        <div
-          className="mb-[14px] flex items-center gap-2.5"
-          style={{ padding: '11px 16px', border: `1px solid ${preflight.ready ? 'rgba(63,143,95,.3)' : 'var(--danger-border)'}`, borderRadius: 12, background: preflight.ready ? 'var(--success-bg)' : 'var(--danger-bg)' }}
-        >
-          <Icon icon={preflight.ready ? 'ph:check-circle-light' : 'ph:warning-circle-light'} style={{ fontSize: 17, color: preflight.ready ? 'var(--primary)' : 'var(--danger)' }} />
+        <Alert variant={preflight.ready ? "default" : "destructive"} role="status" className="mb-3">
+          <PreflightIcon size={17} style={{ color: preflight.ready ? 'var(--primary)' : 'var(--danger)' }} />
           <p style={{ margin: 0, fontSize: 12.5 }}>
             <strong>{preflight.ready ? '生成前检查通过' : '生成被阻断'}</strong>{' — '}
             {preflight.ready
               ? `预计从 ${preflight.sourcesTotal} 个来源生成约 ${preflight.nodesEstimated} 个节点；管线：采集 → 解析 → 去重 → 编码 → mihomo 转换 → 验证 → 原子发布 → 备份。`
               : preflight.blockingErrors.join('；')}
           </p>
-        </div>
+        </Alert>
       ) : null}
 
       <section className="grid grid-cols-1 items-start gap-[14px] lg:[grid-template-columns:minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -200,7 +178,9 @@ export default function SubscriptionPage() {
             <div className="grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
               {checks.map(c => (
                 <div key={c.label} className="flex items-start gap-2" style={{ padding: '8px 10px', borderRadius: 10, background: 'var(--card2)' }}>
-                  <Icon icon={c.ok ? 'ph:check-circle-fill' : 'ph:warning-circle-fill'} style={{ fontSize: 14, color: c.ok ? 'var(--success)' : 'var(--warning)', marginTop: 2 }} />
+                  {c.ok
+                    ? <CircleCheck size={14} color="var(--success)" className="mt-0.5" />
+                    : <CircleAlert size={14} color="var(--warning)" className="mt-0.5" />}
                   <div className="min-w-0"><p style={{ margin: 0, fontSize: 12, fontWeight: 600 }}>{c.label}</p><p style={{ margin: '1px 0 0', fontSize: 10.5, color: 'var(--muted-foreground)' }}>{c.detail}</p></div>
                 </div>
               ))}
@@ -213,40 +193,49 @@ export default function SubscriptionPage() {
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>任务历史</h2>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>刷新与服务重启后可恢复；失败任务支持按原输入重试。</p>
             </div>
-            <table className="mb-table">
-              <tbody>
+            <Table aria-label="任务历史" className="min-w-[460px]">
+              <TableHeader><TableRow><TableHead>生成记录</TableHead><TableHead>步骤</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+              <TableBody>
                 {jobs.map(job => {
                   const tone = jobTone(job)
                   return (
-                    <tr key={job.id}>
-                      <td style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
+                    <TableRow key={job.id}>
+                      <TableCell style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
                         <span style={{ fontWeight: 600, fontSize: 12.5 }}>{job.nodesGenerated} 个节点</span><br />
                         <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{new Date(job.createdAt).toLocaleString('zh-CN')} · 来源 {job.sourcesSucceeded}/{job.sourcesTotal}</span>
-                      </td>
-                      <td style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{STEP_LABELS[job.step]} · {job.message}{job.diff && <details><summary>查看差异</summary><p>新增：{job.diff.added.join('、') || '无'}</p><p>删除：{job.diff.removed.join('、') || '无'}</p></details>}</td>
-                      <td style={{ padding: '9px 10px', borderTop: '1px solid var(--border)' }}>
+                      </TableCell>
+                      <TableCell style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{STEP_LABELS[job.step]} · {job.message}{job.diff && <details><summary>查看差异</summary><p>新增：{job.diff.added.join('、') || '无'}</p><p>删除：{job.diff.removed.join('、') || '无'}</p></details>}</TableCell>
+                      <TableCell style={{ padding: '9px 10px', borderTop: '1px solid var(--border)' }}>
                         <StatusPill tone={tone}>{jobStatusText(job)}</StatusPill>
-                      </td>
-                      <td style={{ padding: '9px 18px', borderTop: '1px solid var(--border)', textAlign: 'right' }}>
+                      </TableCell>
+                      <TableCell style={{ padding: '9px 18px', borderTop: '1px solid var(--border)', textAlign: 'right' }}>
                         <span style={{ display: 'inline-flex', gap: 6 }}>
-                          {job.status === 'blocked' && <button className="mb-pill-btn" onClick={async () => {
-                            if (!window.confirm('强制发布可能移除客户端中的代理节点。已查看差异并确认继续？')) return
+                          {job.status === 'blocked' && <Dialog>
+                            <DialogTrigger asChild><Button size="sm" variant="outline">强制发布</Button></DialogTrigger>
+                            <DialogContent><DialogHeader><DialogTitle>强制发布订阅？</DialogTitle><DialogDescription>强制发布可能移除客户端中的代理节点，请确认已查看差异。</DialogDescription></DialogHeader>
+                              <DialogFooter><DialogClose asChild><Button variant="outline">取消</Button></DialogClose>
+                                <DialogClose asChild><Button variant="destructive" onClick={async () => {
                             try {
                               const response = await fetch('/api/subscription-jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) })
                               if (!response.ok) throw new Error('强制发布失败')
                               await jobsQuery.refetch()
                             } catch (error) { toast.error(error instanceof Error ? error.message : '强制发布失败') }
-                          }}>强制发布</button>}
-                          {job.status === 'failed' || job.status === 'partial' ? <button className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }} onClick={() => retry(job)}>重试</button> : null}
-                          <Link to={`/logs?source=subscription&task=${encodeURIComponent(job.id)}`} className="mb-pill-btn" style={{ height: 26, padding: '0 10px', fontSize: 11, borderRadius: 99 }}>日志</Link>
+                          }}>确认发布</Button></DialogClose>
+                              </DialogFooter>
+                            </DialogContent>
+                          </Dialog>}
+                          {job.status === 'failed' || job.status === 'partial' ? <Button size="sm" variant="outline" onClick={() => retry(job)}>重试</Button> : null}
+                          <Button asChild size="sm" variant="outline"><Link to={`/logs?source=subscription&task=${encodeURIComponent(job.id)}`}>日志</Link></Button>
                         </span>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   )
                 })}
-                {jobs.length === 0 ? <tr><td colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>尚无订阅生成记录。</td></tr> : null}
-              </tbody>
-            </table>
+                {jobs.length === 0 ? <TableRow><TableCell colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>
+                  {jobsQuery.isPending ? '正在加载任务历史…' : jobsQuery.isError ? <Alert variant="destructive">{message(jobsQuery.error, '任务历史加载失败')} <Button size="sm" variant="outline" onClick={() => void jobsQuery.refetch()}>重试</Button></Alert> : '尚无订阅生成记录。'}
+                </TableCell></TableRow> : null}
+              </TableBody>
+            </Table>
           </div>
         </div>
 
@@ -262,69 +251,21 @@ export default function SubscriptionPage() {
                 return (
                   <div key={node.nodeId} className="flex items-center justify-between gap-2" style={{ padding: '8px 11px', borderRadius: 10, background: 'var(--card2)' }}>
                     <div><p style={{ margin: 0, fontSize: 12.5, fontWeight: 600 }}>{node.name}</p><p style={{ margin: 0, fontSize: 10.5, color: 'var(--muted-foreground)' }}>{node.configuredKernels.map(k => k.type).join(' · ') || '未配置监控核心'} · {node.nodesCount ?? 0} 个来源</p></div>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 99, background: `var(--${tone}-bg)`, color: `var(--${tone})`, fontSize: 10.5, fontWeight: 600 }}>
-                      <span style={{ width: 5, height: 5, borderRadius: 99, background: `var(--${tone})` }} />{node.sourceCached ? `缓存（${Math.max(0, (Date.now() - Date.parse(node.sourceCollectedAt ?? '')) / 3600000).toFixed(1)} 小时前）` : node.online ? '可读' : '不可读'}
-                    </span>
+                    <StatusPill tone={tone}>{node.sourceCached ? `缓存（${Math.max(0, (Date.now() - Date.parse(node.sourceCollectedAt ?? '')) / 3600000).toFixed(1)} 小时前）` : node.online ? '可读' : '不可读'}</StatusPill>
                   </div>
                 )
               })}
               {sourceNodes.length === 0 ? (
                 <div style={{ padding: 20, textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--muted-foreground)' }}>没有来源节点。</p>
-                  <Link to="/nodes?intent=add" className="mb-pill-btn primary" style={{ marginTop: 10, height: 30 }}>添加节点</Link>
+                  <Button asChild size="sm" className="mt-2"><Link to="/nodes?intent=add">添加节点</Link></Button>
                 </div>
               ) : null}
             </div>
           </div>
 
-          {/* 定时生成策略 */}
-          <div className="mb-card" style={{ padding: '14px 18px' }}>
-            <div className="mb-2.5 flex items-center justify-between">
-              <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>定时生成策略</h2>
-              <button
-                onClick={async () => {
-                  if (!policy) return
-                  try {
-                    const response = await updatePolicy.mutateAsync({ ...(policyQuery.data ?? policy), enabled: !policy.enabled })
-                    if (!response.success) throw new Error(message(response.error, '策略保存失败'))
-                    setPolicy(current => current ? { ...current, enabled: !policy.enabled } : current)
-                  } catch (error) { toast.error(error instanceof Error ? error.message : '策略保存失败') }
-                }} disabled={!policy || updatePolicy.isPending}
-                style={{ position: 'relative', width: 36, height: 20, border: 'none', borderRadius: 99, cursor: 'pointer', transition: 'background .2s', background: policy?.enabled ? 'var(--primary)' : 'var(--border)', padding: 0 }}
-                aria-pressed={Boolean(policy?.enabled)} aria-label="启用定时生成"
-              >
-                <span style={{ position: 'absolute', top: 2, left: policy?.enabled ? 18 : 2, width: 16, height: 16, borderRadius: 99, background: '#fff', transition: 'left .2s', boxShadow: '0 1px 3px rgba(0,0,0,.25)' }} />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label>执行频率<select aria-label="执行频率" value={['0 */6 * * *', '0 4 * * *', '0 4 * * 1'].includes(policy?.cron ?? '') ? policy?.cron : 'custom'} onChange={event => { if (event.target.value !== 'custom') setPolicy(value => value ? { ...value, cron: event.target.value } : value) }}><option value="0 */6 * * *">每 6 小时</option><option value="0 4 * * *">每天 04:00</option><option value="0 4 * * 1">每周一 04:00</option><option value="custom">高级 Cron</option></select></label>
-              <PolicyField label="Cron" value={policy?.cron ?? ''} disabled={!policy} onChange={v => setPolicy(p => p ? { ...p, cron: v } : p)} />
-              <PolicyField label="新鲜度目标（小时）" value={freshnessText} disabled={!policy} onChange={setFreshnessText} />
-              <PolicyField label="节点突降阈值（%）" value={dropText} disabled={!policy} onChange={setDropText} />
-              <PolicyField label="重试间隔（分钟）" value={retryText} disabled={!policy} onChange={setRetryText} />
-            </div>
-            <p style={{ margin: '10px 0 0', fontSize: 11, color: 'var(--muted-foreground)' }}>备份保留 {policy?.backupRetention ?? 30} 份</p>
-            <p>下次执行：{policyQuery.data?.nextRun ? new Date(policyQuery.data.nextRun).toLocaleString('zh-CN', { timeZone: policyQuery.data.timezone }) : '未启用'}（{policy?.timezone ?? '系统时区'}）</p>
-            <button onClick={savePolicy} disabled={!policy || updatePolicy.isPending} className="mb-pill-btn primary" style={{ marginTop: 10, height: 30, fontSize: 11.5 }}>保存策略</button>
-          </div>
         </div>
       </section>
     </>
-  )
-}
-
-// disabled 直到策略加载完成：onChange 在 policy 还是 null 时会把输入整条丢掉，
-// 可编辑的空输入框等于静默吞掉用户先行输入。
-function PolicyField({ label, value, disabled, onChange }: { label: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
-  return (
-    <div>
-      <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: 'var(--muted-foreground)', marginBottom: 4 }}>{label}</label>
-      <input
-        aria-label={label} disabled={disabled}
-        value={value} onChange={e => onChange(e.target.value)}
-        className="signal-mono"
-        style={{ width: '100%', height: 30, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--card)', color: 'var(--foreground)', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }}
-      />
-    </div>
   )
 }

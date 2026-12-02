@@ -7,13 +7,13 @@
 ```sh
 curl -fsSL https://github.com/imal1/MioBridge/releases/latest/download/install.sh -o install.sh
 sh install.sh
+miobridge auth init
 miobridge dashboard url
-miobridge auth show
 ```
 
 安装器默认准备依赖、启动 Dashboard。`--no-start` 跳过启动；`--no-local-node` 只做主控；`--help` 列出安装选项。普通用户需要 systemd 用户服务及 Linger；非交互安装会尝试启用，失败时打印修复命令。root 默认安装到 `~/.local/bin` 并链接 `/usr/local/bin/miobridge`。普通用户可同意将 PATH 写入 `~/.profile`。
 
-浏览器打开控制台，用 `auth show` 的管理员令牌登录。管理员令牌和订阅令牌相互独立，保存在权限为 0600 的 `~/.config/miobridge/auth.yaml`。登录会话有效期 24 小时，使用 HttpOnly、SameSite=Strict Cookie；HTTPS 下使用 Secure Cookie。轮换管理员令牌会使旧会话失效：
+用运行 Dashboard 的系统用户执行 `auth init`，按提示输入账号、密码并确认。浏览器打开控制台的 HTTPS 地址，用该账号登录。`~/.config/miobridge/auth.yaml` 权限为 0600，保存加盐的 scrypt 密码哈希及独立的管理员和订阅令牌。浏览器会话有效期为 24 小时，Cookie 带 HttpOnly、SameSite=Strict，在 HTTPS 下带 Secure。忘记密码时执行 `miobridge auth reset-password`，输入原账号及新密码。重置密码或轮换管理员令牌都会使已有会话失效。运维脚本可以继续使用 Bearer 管理员令牌。以下命令分别轮换两种令牌。
 
 ```sh
 miobridge auth rotate
@@ -37,6 +37,17 @@ miobridge subscription url --qr
 ```
 
 反向代理需保留 Host、转发 `/api/`、兼容订阅路径和 `/health`，关闭 SSE 缓冲并保留长连接。公网地址变化即时生效；端口及底层网络超时配置按配置页的「需重启」提示处理。不要把 `127.0.0.1` 或内网地址发给外网客户端。
+
+## 从旧 Nginx Basic Auth 升级
+
+1. 备份当前 Dashboard 站点文件到 Nginx 加载目录之外，保留密码文件。保持旧 Basic Auth 生效，执行 `miobridge upgrade`。仅配置了令牌的安装需要以 Dashboard 系统用户执行 `miobridge auth init`。
+2. 确认 HTTPS 站点把页面与 `/api/` 转发给同机 Dashboard。若旧站点返回临时页面，在旧认证保护下改为反向代理。在代理位置设置 `proxy_set_header Host $http_host;` 和 `proxy_set_header X-Forwarded-Proto $scheme;`，后端使用回环地址。修改后执行 `nginx -t`，成功后再重载该实例。
+3. 通过旧 Basic Auth 后，用新账号登录，在同一浏览器打开 `/api/status` 并确认返回 200。直连后端的匿名 `curl -i http://127.0.0.1:3000/api/status` 应返回 JSON 401。
+4. 只移除 Dashboard 代理位置的 `auth_basic` 和 `auth_basic_user_file`。若继承了上层规则，在该位置设置 `auth_basic off;`。保留 TLS、反向代理和其他站点认证。运行 `nginx -t`，通过后重载。
+5. 在新的无痕窗口打开站点，应直接看到 MioBridge 登录表单。匿名访问 `/` 返回 200，访问 `/api/status` 返回 JSON 401，两者均无 `WWW-Authenticate`。登录后管理接口返回 200。
+6. 如需回退，恢复本站备份配置，执行 `nginx -t`，通过后重载该实例。用新的匿名请求确认首页返回 401，响应包含 `WWW-Authenticate: Basic`。
+
+[隔离 Nginx 复验步骤与记录](testing/nginx-dashboard-auth.md)
 
 ## 添加服务器
 

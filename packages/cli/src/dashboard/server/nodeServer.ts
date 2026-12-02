@@ -127,36 +127,55 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
   if (options.auth) {
     const auth = options.auth;
     const failures = new Map<string, { count: number; until: number }>();
+    let activeLogins = 0;
     app.addHook('preHandler', async (req, reply) => {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (!path.startsWith('/api/') && !['/clash.yaml', '/subscription.txt', '/raw.txt'].includes(path)) return;
+      // The same-host Nginx site terminates TLS and overwrites X-Forwarded-Proto.
+      const peer = req.raw.socket.remoteAddress;
+      const localProxy = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+      const protocol = localProxy && req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol;
       const cookie = req.headers.cookie ?? '';
-      const authorized = await auth.authorized(cookie, req.headers.authorization ?? '');
-      if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin && req.headers.origin !== `${req.protocol}://${req.headers.host}`) {
+      if (path.startsWith('/api/auth/')) reply.header('Cache-Control', 'no-store');
+      if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin && req.headers.origin !== `${protocol}://${req.headers.host}`) {
         return reply.code(403).send({ success: false, error: '跨站请求被拒绝' });
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
         const key = req.ip;
-        const previous = failures.get(key);
-        if (previous && previous.until > Date.now() && previous.count >= 10) return reply.code(429).send({ success: false, error: '请稍后重试' });
-        const input = req.body as { token?: unknown } | undefined;
-        const session = typeof input?.token === 'string' ? await auth.login(input.token) : null;
-        if (!session) {
-          if (failures.size > 1000) for (const [ip, entry] of failures) if (entry.until < Date.now()) failures.delete(ip);
-          failures.set(key, { count: previous && previous.until > Date.now() ? previous.count + 1 : 1, until: Date.now() + 60_000 });
-          return reply.code(401).send({ success: false, error: '登录令牌无效' });
+        const now = Date.now();
+        if (failures.size >= 1000) {
+          for (const [ip, entry] of failures) if (entry.until <= now) failures.delete(ip);
         }
+        const previous = failures.get(key);
+        const attempts = previous && previous.until > now ? previous : { count: 0, until: now + 60_000 };
+        if (attempts.count >= 10 || activeLogins >= 4 || (!previous && failures.size >= 1000)) {
+          return reply.header('Retry-After', '60').code(429).send({ success: false, error: '请稍后重试' });
+        }
+        attempts.count++;
+        failures.set(key, attempts);
+        const input = req.body as { username?: unknown; password?: unknown; token?: unknown } | null;
+        let session: string | null = null;
+        activeLogins++;
+        try {
+          if (typeof input?.username === 'string' && typeof input.password === 'string') {
+            session = await auth.loginWithPassword(input.username, input.password);
+          } else if (typeof input?.token === 'string') session = await auth.login(input.token);
+        } finally { activeLogins--; }
+        if (!session) return reply.code(401).send({ success: false, error: '登录凭据无效' });
         failures.delete(key);
-        return reply.header('Set-Cookie', `miobridge_session=${session}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${req.protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
+        return reply.header('Set-Cookie', `miobridge_session=${session}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
       }
-      if (path.startsWith('/api/') && !authorized) return reply.code(401).send({ success: false, error: { code: 'UNAUTHORIZED', message: '请先登录', retryable: false } });
+      if (path.startsWith('/api/') && !await auth.authorized(cookie, req.headers.authorization ?? '')) return reply.code(401).send({ success: false, error: { code: 'UNAUTHORIZED', message: '请先登录', retryable: false } });
       if (path === '/api/auth/session') {
         const config = await auth.ensure();
-        return reply.header('Cache-Control', 'no-store').send({ success: true, subscriptionRequired: config.subscription_required, subscriptionToken: config.subscription_token, publicBaseUrl: options.dependencies.core.getEffectiveConfig().app?.public_base_url ?? '' });
+        return reply.header('Cache-Control', 'no-store').send({ success: true, expiresAt: auth.sessionExpiresAt(cookie), subscriptionRequired: config.subscription_required, subscriptionToken: config.subscription_token, publicBaseUrl: options.dependencies.core.getEffectiveConfig().app?.public_base_url ?? '' });
       }
       if (path === '/api/auth/subscription' && req.method === 'POST') { await auth.enableSubscriptions(); return reply.send({ success: true }); }
-      if (path === '/api/auth/logout' && req.method === 'POST') return reply.header('Set-Cookie', 'miobridge_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0').send({ success: true });
+      if (path === '/api/auth/logout' && req.method === 'POST') {
+        await auth.logout(cookie);
+        return reply.header('Set-Cookie', `miobridge_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
+      }
       if (['/clash.yaml', '/subscription.txt', '/raw.txt'].includes(path)) {
         reply.header('Cache-Control', 'private, no-store');
         if (!await auth.subscriptionAuthorized(url.searchParams.get('token') ?? '')) return reply.code(401).send('Unauthorized');

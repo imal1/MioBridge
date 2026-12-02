@@ -209,7 +209,7 @@ if [ "$(id -u)" -eq 0 ] && [ "$INSTALL_DIR" = "$HOME/.local/bin" ]; then
 fi
 echo "MioBridge $VERSION installed."
 console_url="$(MIOBRIDGE_CONFIG_DIR="$CONFIG_DIR" "$binary" dashboard url 2>/dev/null || true)"
-echo "Console URL: ${console_url:-miobridge dashboard url} | Login token: miobridge auth show"
+echo "Console URL: ${console_url:-miobridge dashboard url} | Set up administrator login: miobridge auth init"
 echo "Subscription URL: miobridge subscription url --qr"
 echo "Allow 3000/tcp for the dashboard and 3001/tcp on child servers."
 echo "Next: Open console -> Add server -> Generate subscription -> Import client."

@@ -1,4 +1,6 @@
+import { AuthService } from './auth/authService.js';
 import { WebhookService } from './notifications/webhookService.js';
+import { ExternalSourceService } from './artifacts/externalSources.js';
 import { ArtifactService, type ArtifactServiceOptions, type LocalSourceCollector, type RemoteSourceCollector } from './artifacts/artifactService.js';
 import { ConfigService } from './config/configService.js';
 import { LocalLogService, type LocalLogQuery } from './logs/localLogService.js';
@@ -17,18 +19,23 @@ export interface MioBridgeCoreOptions {
   readonly activeNodeIds?: () => Promise<string[]>;
   readonly local: LocalSourceCollector; readonly remote: RemoteSourceCollector;
   readonly mihomo: ArtifactServiceOptions['clash'] & StatusKernel;
+  readonly fetchExternalSubscription?: (url: string) => Promise<string>;
   readonly clusterMetrics?: ClusterMetricsSource;
   readonly localNodeProxy?: ArtifactServiceOptions['localNodeProxy'];
   readonly now?: () => Date; readonly uptime?: () => number; readonly yaml?: YamlService;
 }
 
 export class MioBridgeCore {
+  readonly auth: AuthService;
+  readonly externalSources: ExternalSourceService;
   readonly notifications: WebhookService;
   readonly yaml: YamlService; readonly config: ConfigService; readonly state: StateStore;
   readonly artifacts: ArtifactService; readonly status: StatusService;
   readonly logs: LocalLogService; readonly metrics: MetricsService;
   constructor(options: MioBridgeCoreOptions) {
     this.state = options.state;
+    this.externalSources = new ExternalSourceService(options.state, options.fetchExternalSubscription, options.now);
+    this.auth = new AuthService(options.state);
     this.yaml = options.yaml ?? new YamlService({ paths: options.paths, logger: options.logger });
     this.config = new ConfigService(this.yaml, options.paths, options.metadata.version);
     this.notifications = new WebhookService(options.state, () => this.config.getFullConfig().notifications?.webhook);
@@ -36,6 +43,7 @@ export class MioBridgeCore {
     const artifactOptions: ArtifactServiceOptions = {
       policy: () => ({ nodeDropPercent: this.config.getFullConfig().subscription?.node_drop_percent ?? 30 }),
       ...(options.activeNodeIds ? { activeNodeIds: options.activeNodeIds } : {}),
+      external: this.externalSources,
       config, local: options.local, remote: options.remote, clash: options.mihomo, logger: options.logger, state: options.state,
       ...(options.localNodeProxy ? { localNodeProxy: options.localNodeProxy } : {}),
       ...(options.now ? { now: options.now } : {}),

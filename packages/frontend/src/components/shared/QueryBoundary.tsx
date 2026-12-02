@@ -1,5 +1,5 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Icon } from '@iconify/react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -18,11 +18,10 @@ export function QueryBoundary<T>({ query, skeleton, isEmpty, empty, children }: 
   if (query.isError) {
     const message = query.error instanceof Error ? query.error.message : '加载失败'
     return (
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 p-8 text-center">
-        <Icon icon="ph:warning-circle-light" className="size-8 text-destructive" />
-        <p className="text-sm text-destructive">{message}</p>
+      <Alert variant="destructive" className="space-y-3 text-center">
+        <AlertDescription>{message}</AlertDescription>
         <Button size="sm" variant="outline" onClick={() => { void query.refetch() }}>重试</Button>
-      </div>
+      </Alert>
     )
   }
   const data = query.data as T

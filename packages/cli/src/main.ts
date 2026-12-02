@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { AuthService, qrcode } from '@miobridge/core';
+import { qrcode } from '@miobridge/core';
+import { promptForCredentials } from './auth/prompt.js';
 import { localized } from './locale.js';
 import { CLI_VERSION, formatStatus, runCli } from './command.js';
 import { createNodeCore } from './composition.js';
@@ -25,7 +26,7 @@ const output = {
 };
 
 const composition = createNodeCore({ metadata: { version: CLI_VERSION } });
-if (process.argv[2] === 'setup') await new AuthService(composition.core.state).ensure(!composition.core.yaml.configExists());
+if (process.argv[2] === 'setup') await composition.core.auth.ensure(!composition.core.yaml.configExists());
 const dashboardConfig = composition.core.config.getFullConfig().app;
 const dashboardOptions = {
   ...(process.env.MIOBRIDGE_DASHBOARD_HOST ? { host: process.env.MIOBRIDGE_DASHBOARD_HOST } : {}),
@@ -90,7 +91,7 @@ process.once('SIGINT', abortCommand);
 process.once('SIGTERM', abortCommand);
 const exitCode = await runCli(process.argv.slice(2), {
   async extraCommand(args) {
-    const auth = new AuthService(composition.core.state);
+    const auth = composition.core.auth;
     const base = composition.core.getEffectiveConfig().app?.public_base_url ?? `http://127.0.0.1:${dashboardOptions.port ?? 3000}`;
     if (args[0] === 'auth' && (args[1] === 'show' || args[1] === 'rotate') && args.slice(2).every(arg => arg === '--subscription')) {
       const config = args[1] === 'rotate' ? await auth.rotate(args.includes('--subscription')) : await auth.ensure();
@@ -155,6 +156,10 @@ const exitCode = await runCli(process.argv.slice(2), {
     }
     return undefined;
   },
+  async configureCredentials(mode) {
+    const { username, password } = await promptForCredentials(commandAbort.signal);
+    await composition.core.auth.setCredentials(username, password, mode);
+  },
   createCore: () => composition.core,
   setup: new DependencySetupService({ paths: composition.paths, adapters: setupAdapters, configured: {
     ...composition.configuredBinaries,
@@ -191,7 +196,7 @@ const exitCode = await runCli(process.argv.slice(2), {
   },
   dashboard: {
     foreground: () => new DashboardForegroundService(composition.paths, createNodeForegroundAdapters(composition)).run(dashboardOptions),
-    daemon: async action => { const status = await dashboardDaemon[action](); return { ...status, message: `${status.message}\n控制台: ${dashboardConfig?.public_base_url ?? `http://127.0.0.1:${dashboardOptions.port ?? 3000}`}\n登录令牌: miobridge auth show` }; },
+    daemon: async action => { const status = await dashboardDaemon[action](); return { ...status, message: `${status.message}\n控制台: ${dashboardConfig?.public_base_url ?? `http://127.0.0.1:${dashboardOptions.port ?? 3000}`}\n初始化管理员账号: miobridge auth init` }; },
   },
   output,
   readTextFile: path => readFile(path, 'utf8'),

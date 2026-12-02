@@ -1,5 +1,5 @@
 import type * as React from "react"
-import { Icon } from "@iconify/react"
+import { GripVertical } from "lucide-react"
 import { Group, Panel, Separator as ResizeSeparator } from "react-resizable-panels"
 
 import { cn } from "@/lib/utils"
@@ -43,7 +43,7 @@ const ResizableHandle = ({
   >
     {withHandle ? (
       <div className="z-10 flex h-8 w-2 items-center justify-center rounded-full bg-[var(--surface-container-high)]">
-        <Icon icon="ph:dots-six-vertical-bold" className="h-2.5 w-2.5" />
+        <GripVertical className="h-2.5 w-2.5" />
       </div>
     ) : null}
   </ResizeSeparator>

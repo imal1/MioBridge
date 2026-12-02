@@ -4,6 +4,7 @@ export const queryKeys = {
   metrics: (range: string) => ['metrics', range] as const,
   componentStates: (nodeIds?: string[]) => ['component-states', nodeIds ?? null] as const,
   componentDeployments: (nodeIds?: string[]) => ['component-deployments', nodeIds ?? null] as const,
+  subscriptionSources: ['subscription-sources'] as const,
   subscriptionJobs: ['subscription-jobs'] as const,
   subscriptionPolicy: ['subscription-policy'] as const,
   subscriptionPreflight: ['subscription-preflight'] as const,

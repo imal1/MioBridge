@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiService, type NodeDiagnosticsReport } from '@/lib/api'
 import { queryKeys } from '@/lib/queries/keys'
+import { Terminal, TerminalContent, TerminalCopyButton, TerminalHeader, TerminalTitle } from '@/components/ai-elements/terminal'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 const statusLabel = { pass: '通过', warning: '警告', fail: '失败' }
-const statusColor = { pass: 'var(--success)', warning: 'var(--warning)', fail: 'var(--danger)' }
+const statusClass = { pass: 'text-[var(--success)]', warning: 'text-[var(--warning)]', fail: 'text-destructive' }
 
 export function NodeMaintenancePanel({ nodeId, runtimeUser, serviceMode }: {
   nodeId: string; runtimeUser?: string; serviceMode?: 'user' | 'system'
@@ -22,6 +24,9 @@ export function NodeMaintenancePanel({ nodeId, runtimeUser, serviceMode }: {
   const [user, setUser] = useState(runtimeUser === 'root' ? '' : runtimeUser ?? '')
   const validUser = user !== 'root' && /^[a-z_][a-z0-9_-]*[$]?$/i.test(user)
   const mode = report?.serviceMode ?? serviceMode
+  const output = report?.checks.map(check => [
+    `${check.label} · ${statusLabel[check.status]}`, check.reason, check.suggestion,
+  ].filter(Boolean).join('\n')).join('\n\n') ?? ''
 
   async function run(action: 'diagnose' | 'repair' | 'migrate') {
     setBusy(action); setError(null); setMessage(null)
@@ -58,16 +63,24 @@ export function NodeMaintenancePanel({ nodeId, runtimeUser, serviceMode }: {
         <Button size="sm" variant="outline" disabled={busy !== null || !report || report.healthy} onClick={() => run('repair')}>{busy === 'repair' ? '修复与验收中…' : '一键修复'}</Button>
         {mode !== 'system' ? <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setMigrationOpen(true)}>迁移至系统级服务</Button> : null}
       </div>
-      {busy && busy !== 'diagnose' ? <p role="status" className="text-xs text-muted-foreground">正在维护服务；完成后将断开 SSH，等待稳定并独立验证健康状态及版本。</p> : null}
-      {error ? <p role="alert" className="text-xs" style={{ color: 'var(--danger)', overflowWrap: 'anywhere' }}>{error}</p> : null}
-      {message ? <p role="status" className="text-xs" style={{ color: 'var(--success)' }}>{message}</p> : null}
-      {report ? <ul className="space-y-2" aria-label="体检结果">
-        {report.checks.map(check => <li key={check.key} className="rounded-lg p-3 text-xs" style={{ background: 'var(--card2)' }}>
-          <div className="flex justify-between gap-2"><strong>{check.label}</strong><span style={{ color: statusColor[check.status] }}>{statusLabel[check.status]}</span></div>
-          <p className="mt-1 break-words">{check.reason}</p>
-          {check.suggestion ? <p className="mt-1 text-muted-foreground">{check.suggestion}</p> : null}
-        </li>)}
-      </ul> : null}
+      {busy && busy !== 'diagnose' ? <Alert role="status"><AlertDescription>正在维护服务；完成后将断开 SSH，等待稳定并独立验证健康状态及版本。</AlertDescription></Alert> : null}
+      {error && !migrationOpen ? <Alert variant="destructive"><AlertDescription className="break-words">{error}</AlertDescription></Alert> : null}
+      {message ? <Alert role="status" variant="success"><AlertDescription>{message}</AlertDescription></Alert> : null}
+      {report && <Terminal output={output} autoScroll={false} className="bg-card text-card-foreground">
+        <TerminalHeader className="border-border">
+          <TerminalTitle className="text-muted-foreground">体检结果</TerminalTitle>
+          <TerminalCopyButton aria-label="复制体检结果" disabled={!output} />
+        </TerminalHeader>
+        <TerminalContent>
+          <ul className="space-y-3" aria-label="体检结果">
+            {report.checks.map(check => <li key={check.key} className="break-words">
+              <strong>{check.label}</strong> · <span className={statusClass[check.status]}>{statusLabel[check.status]}</span>
+              <p>{check.reason}</p>
+              {check.suggestion && <p className="text-muted-foreground">{check.suggestion}</p>}
+            </li>)}
+          </ul>
+        </TerminalContent>
+      </Terminal>}
       <Dialog open={migrationOpen} onOpenChange={open => { if (!busy) setMigrationOpen(open) }}>
         <DialogContent>
           <DialogHeader>
@@ -78,7 +91,7 @@ export function NodeMaintenancePanel({ nodeId, runtimeUser, serviceMode }: {
             <Label htmlFor={`agent-runtime-user-${nodeId}`}>非特权运行用户</Label>
             <Input id={`agent-runtime-user-${nodeId}`} value={user} disabled={busy !== null} onChange={event => setUser(event.target.value)} placeholder="服务器上已存在的非 root 用户" />
             <p className="text-xs text-muted-foreground">运行用户与 SSH 登录用户可以不同。现有节点仅在点击开始迁移后变更。</p>
-            {error ? <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>{error}</p> : null}
+            {error ? <Alert variant="destructive"><AlertDescription className="break-words">{error}</AlertDescription></Alert> : null}
           </div>
           <DialogFooter>
             <Button variant="outline" disabled={busy !== null} onClick={() => setMigrationOpen(false)}>取消</Button>
