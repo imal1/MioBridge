@@ -22,7 +22,7 @@ export interface LoadedDashboardProvider {
   readonly manifest: DashboardProviderManifest;
 }
 
-const COMPATIBILITY_PATHS = ['/health', '/subscription.txt', '/clash.yaml', '/raw.txt'] as const;
+export const DASHBOARD_RESERVED_PATHS = ['/api', '/health', '/clash.yaml', '/raw.txt', '/subscription.txt'] as const;
 
 // ── Validation ──────────────────────────────────────────────────────
 
@@ -57,8 +57,7 @@ function validateManifest(value: Record<string, unknown>): DashboardProviderMani
     ...(typeof value.spaFallback === 'boolean' ? { spaFallback: value.spaFallback } : {}),
     reservedPaths: Object.freeze([...new Set([
       ...stringArray(value.reservedPaths ?? [], 'reservedPaths'),
-      ...COMPATIBILITY_PATHS,
-      '/api',
+      ...DASHBOARD_RESERVED_PATHS,
     ])]),
   });
 }

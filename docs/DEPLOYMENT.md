@@ -20,7 +20,7 @@ miobridge auth rotate
 miobridge auth rotate --subscription
 ```
 
-新安装默认保护订阅；旧安装保留已有客户端地址，控制台提示显式启用订阅保护。启用或轮换订阅令牌后，重新导入全部客户端。
+新安装默认保护订阅；旧安装沿用 `/clash.yaml` 的访问策略，控制台提示显式启用订阅保护。启用或轮换订阅令牌后，重新导入全部客户端。
 
 ## 网络与反向代理
 
@@ -36,7 +36,9 @@ miobridge config set app.public_base_url https://subscriptions.example.com
 miobridge subscription url --qr
 ```
 
-反向代理需保留 Host、转发 `/api/`、兼容订阅路径和 `/health`，关闭 SSE 缓冲并保留长连接。公网地址变化即时生效；端口及底层网络超时配置按配置页的「需重启」提示处理。不要把 `127.0.0.1` 或内网地址发给外网客户端。
+反向代理需保留 Host、转发 `/api/`、`/clash.yaml` 和 `/health`，关闭 SSE 缓冲并保留长连接。公网地址变化即时生效；端口及底层网络超时配置按配置页的「需重启」提示处理。不要把 `127.0.0.1` 或内网地址发给外网客户端。
+
+若旧站点把 `directories.data_dir`（默认 `~/.config/miobridge/www`）直接作为静态根目录，升级前将 `/clash.yaml` 的请求转发给 Dashboard，使订阅令牌校验生效。撤下整个数据目录的静态映射，清除代理或 CDN 中缓存的旧文本订阅。通过公网域名确认 `/raw.txt` 和 `/subscription.txt` 均返回 404，再用 `miobridge subscription url` 打印的完整地址重新导入客户端。旧配置可以继续加载，`subscription.clash_filename` 的历史值会被忽略。
 
 ## 从旧 Nginx Basic Auth 升级
 

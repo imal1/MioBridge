@@ -27,14 +27,12 @@ test.describe('E00 · 移动端导航与响应式壳层', () => {
     }
   });
 
-  test('总览的每个订阅文件均可直接复制、预览和下载', async ({ page }) => {
+  test('总览的 Clash 订阅均可直接复制、预览和下载', async ({ page }) => {
     await page.goto('/manage/status');
-    for (const file of ['raw.txt', 'subscription.txt', 'clash.yaml']) {
-      const row = page.getByRole('row').filter({ hasText: `/${file}` });
-      await expectWithinWidth(row.getByRole('button', { name: '复制 URL' }));
-      await expectWithinWidth(row.getByRole('button', { name: '预览' }));
-      await expectWithinWidth(row.getByRole('link', { name: '下载' }));
-    }
+    const row = page.getByRole('row').filter({ hasText: '/clash.yaml' });
+    await expectWithinWidth(row.getByRole('button', { name: '复制 URL' }));
+    await expectWithinWidth(row.getByRole('button', { name: '预览' }));
+    await expectWithinWidth(row.getByRole('link', { name: '下载' }));
   });
 
   test('任务历史的重试、强制发布和日志操作均在屏幕宽度内', async ({ page, control }) => {

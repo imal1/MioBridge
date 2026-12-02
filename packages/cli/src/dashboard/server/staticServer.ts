@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { stat } from 'node:fs/promises';
-import { extname, join, normalize, relative, resolve, sep } from 'node:path';
+import { extname, join, normalize, posix, relative, resolve, sep } from 'node:path';
+import { DASHBOARD_RESERVED_PATHS } from '../provider.js';
 import type { DashboardRequest, DashboardResponse } from './http.js';
 
 const DEFAULT_MIME = 'application/octet-stream';
@@ -84,7 +85,10 @@ export async function serveStatic(
 ): Promise<boolean> {
   const { root, reservedPaths, fallbackToIndex = false } = options;
 
-  if (reservedPaths.some(p => req.path === p || req.path.startsWith(`${p}/`) || req.path.startsWith(`${p}?`))) {
+  let pathname: string;
+  try { pathname = posix.normalize(decodeURIComponent(req.path).replaceAll('\\', '/')).toLowerCase(); }
+  catch { return false; }
+  if ([...DASHBOARD_RESERVED_PATHS, ...reservedPaths].some(path => pathname === path.toLowerCase() || pathname.startsWith(path.toLowerCase() + '/'))) {
     return false;
   }
 

@@ -1,24 +1,15 @@
 import { isIP } from 'node:net';
 import YAML from 'yaml';
-import { MihomoAdapter } from '../kernels/mihomoAdapter.js';
+import { MihomoAdapter, normalizeCertificateFingerprint, type ClashProxy } from '../kernels/mihomoAdapter.js';
 
-interface ParseResult { urls: string[]; skipReasons: { reason: string; count: number }[] }
+interface ParseResult { urls: string[]; clashProxies: ClashProxy[]; skipReasons: { reason: string; count: number }[] }
 type Fields = Record<string, unknown>;
 const invalid = '节点格式无效';
 const unsupported = '节点参数暂不支持';
 const unsupportedProtocol = '节点协议暂不支持';
 const unsupportedSsCipher = '不支持的 Shadowsocks 加密算法';
-const streamFields = 'network ws-opts grpc-opts';
-const tlsFields = 'skip-cert-verify alpn';
-const fields = {
-  ss: 'cipher password',
-  trojan: `password sni client-fingerprint ${streamFields} ${tlsFields}`,
-  vless: `uuid tls servername flow client-fingerprint reality-opts ${streamFields} ${tlsFields}`,
-  vmess: `uuid tls servername alterId cipher client-fingerprint ${streamFields} ${tlsFields}`,
-  hysteria2: `password sni obfs obfs-password up down ${tlsFields}`,
-  tuic: `uuid password sni congestion-controller udp-relay-mode ${tlsFields}`,
-};
-type Protocol = keyof typeof fields;
+const uriProtocols = ['ss', 'trojan', 'vless', 'vmess', 'hysteria2', 'tuic'] as const;
+type Protocol = typeof uriProtocols[number];
 
 // Methods registered by Mihomo's sing-shadowsocks2 backend.
 const ssCiphers = new Set([
@@ -32,7 +23,7 @@ const ssCiphers = new Set([
   '2022-blake3-aes-128-ccm', '2022-blake3-aes-256-ccm', '2022-blake3-chacha8-poly1305',
 ]);
 
-function ssCredentials(proxy: Fields): string {
+function validateSsCredentials(proxy: Fields): void {
   const cipher = required(proxy.cipher);
   const password = required(proxy.password);
   if (!ssCiphers.has(cipher)) throw unsupportedSsCipher;
@@ -45,13 +36,13 @@ function ssCredentials(proxy: Fields): string {
       if (decoded.length !== size || decoded.toString('base64') !== key) throw invalid;
     }
   }
-  return Buffer.from(`${cipher}:${password}`).toString('base64url');
 }
 
-function protocol(value: unknown): Protocol {
+function protocol(value: string | undefined): Protocol {
   if (value === 'hy2') return 'hysteria2';
-  if (typeof value !== 'string' || !Object.hasOwn(fields, value)) throw unsupportedProtocol;
-  return value as Protocol;
+  const match = uriProtocols.find(type => type === value);
+  if (!match) throw unsupportedProtocol;
+  return match;
 }
 
 function record(value: unknown): Fields {
@@ -75,11 +66,6 @@ function required(value: unknown): string {
   return result;
 }
 
-function boolean(value: unknown): boolean {
-  if (typeof value !== 'boolean') throw invalid;
-  return value;
-}
-
 function integer(value: unknown): number {
   if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) throw invalid;
   const result = Number(value);
@@ -87,104 +73,129 @@ function integer(value: unknown): number {
   return result;
 }
 
-function endpoint(server: unknown, port: unknown) {
+function validateHost(server: unknown) {
   const host = required(server);
   const ip = host.replace(/^\[(.*)\]$/, '$1');
+  if (isIP(ip) === 6) return;
+  if (!/^(?=.{1,253}\.?$)[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*\.?$/i.test(host)) throw invalid;
+}
+
+function validatePort(port: unknown) {
   const number = integer(port);
   if (number < 1 || number > 65535) throw invalid;
-  if (isIP(ip) === 6) return `[${ip}]:${number}`;
-  if (!/^(?=.{1,253}\.?$)[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*\.?$/i.test(host)) throw invalid;
-  return `${host}:${number}`;
 }
 
-function values(value: unknown): string {
+function validateAlpn(value: unknown) {
   if (!Array.isArray(value) || value.length === 0) throw invalid;
-  return value.map(item => {
-    const token = required(item);
-    if (token.includes(',')) throw invalid;
-    return token;
-  }).join(',');
+  for (const item of value) if (required(item).includes(',')) throw invalid;
 }
 
-function stream(proxy: Fields, params: URLSearchParams) {
-  const network = proxy.network === undefined ? 'tcp' : string(proxy.network);
-  if (!['tcp', 'ws', 'grpc'].includes(network)) throw unsupported;
-  params.set('type', network);
-  if (proxy['ws-opts'] !== undefined) {
-    if (network !== 'ws') throw unsupported;
-    const ws = record(proxy['ws-opts']);
-    onlyKeys(ws, 'path headers');
-    if (ws.path !== undefined) params.set('path', required(ws.path));
-    if (ws.headers !== undefined) {
-      const headers = record(ws.headers);
-      onlyKeys(headers, 'Host host');
-      if (Object.keys(headers).length > 1) throw invalid;
-      if (Object.keys(headers).length) params.set('host', required(headers.Host ?? headers.host));
-    }
-  }
-  if (proxy['grpc-opts'] !== undefined) {
-    if (network !== 'grpc') throw unsupported;
-    const grpc = record(proxy['grpc-opts']);
-    onlyKeys(grpc, 'grpc-service-name');
-    if (grpc['grpc-service-name'] !== undefined) params.set('serviceName', string(grpc['grpc-service-name']));
+function validatePorts(value: unknown) {
+  for (const part of required(value).split(',')) {
+    const range = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(part);
+    if (!range) throw invalid;
+    const first = Number(range[1]);
+    const last = Number(range[2] ?? range[1]);
+    if (first < 1 || last < first || last > 65535) throw invalid;
   }
 }
 
-function clashUri(input: unknown): string {
-  const p = record(input);
-  const type = protocol(p.type);
-  onlyKeys(p, `name type server port udp ${fields[type]}`);
-  const address = endpoint(p.server, p.port);
-  const name = p.name === undefined ? '' : string(p.name);
-  const params = new URLSearchParams();
-  if (p.udp !== undefined) params.set('udp', boolean(p.udp) ? '1' : '0');
-  if (p.alpn !== undefined) params.set('alpn', values(p.alpn));
-  if (p['skip-cert-verify'] !== undefined) params.set(type === 'tuic' ? 'allow_insecure' : 'insecure', boolean(p['skip-cert-verify']) ? '1' : '0');
-  for (const [field, param] of Object.entries({ sni: 'sni', servername: 'sni', 'client-fingerprint': 'fp', flow: 'flow', obfs: 'obfs', 'obfs-password': 'obfs-password', 'congestion-controller': 'congestion_control', 'udp-relay-mode': 'udp_relay_mode' })) {
-    if (p[field] !== undefined) params.set(param, string(p[field]));
-  }
-  if (type === 'vless' || type === 'vmess' || type === 'trojan') stream(p, params);
-  const tls = p.tls === undefined ? false : boolean(p.tls);
-  if (type === 'vmess') {
-    const cipher = required(p.cipher ?? 'auto');
-    if (!['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305'].includes(cipher.toLowerCase())) throw unsupported;
-    const body = { v: '2', ps: name, add: string(p.server).replace(/^\[|\]$/g, ''), port: String(p.port), id: required(p.uuid),
-      aid: String(integer(p.alterId ?? 0)), scy: cipher, net: params.get('type'), type: 'none',
-      host: params.get('host') ?? '', path: params.get('serviceName') ?? params.get('path') ?? '', tls: tls ? 'tls' : '',
-      sni: params.get('sni') ?? '', fp: params.get('fp') ?? '', alpn: params.get('alpn') ?? '',
-      insecure: params.get('insecure') ?? '0', ...(params.has('udp') ? { udp: params.get('udp') } : {}) };
-    return `vmess://${Buffer.from(JSON.stringify(body)).toString('base64')}`;
-  }
-  let auth: string;
+function validateCredentials(proxy: Fields, type: string) {
   if (type === 'ss') {
-    auth = ssCredentials(p);
+    validateSsCredentials(proxy);
+  } else if (type === 'vmess') {
+    required(proxy.uuid);
+    if (!['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305'].includes(required(proxy.cipher ?? 'auto').toLowerCase())) throw unsupported;
   } else if (type === 'vless') {
-    auth = encodeURIComponent(required(p.uuid));
-    if (p.flow && !['xtls-rprx-vision', 'xtls-rprx-vision-udp443'].includes(string(p.flow))) throw unsupported;
-    if (p['reality-opts'] !== undefined) {
-      const reality = record(p['reality-opts']);
-      onlyKeys(reality, 'public-key short-id');
-      if (p.tls === false) throw invalid;
-      params.set('security', 'reality');
-      params.set('pbk', required(reality['public-key']));
-      if (reality['short-id'] !== undefined) params.set('sid', string(reality['short-id']));
-    } else params.set('security', tls ? 'tls' : 'none');
-  } else {
-    auth = encodeURIComponent(required(p.password));
+    required(proxy.uuid);
+    if (proxy.flow && !['xtls-rprx-vision', 'xtls-rprx-vision-udp443'].includes(string(proxy.flow))) throw unsupported;
+    if (proxy['reality-opts'] !== undefined) {
+      if (proxy.tls === false) throw invalid;
+      const reality = record(proxy['reality-opts']);
+      required(reality['public-key']);
+      if (reality['short-id'] !== undefined) string(reality['short-id']);
+    }
+  } else if (type === 'tuic' || type === 'trojan' || type === 'hysteria2') {
+    if (type === 'tuic' && proxy.token !== undefined) required(proxy.token);
+    else required(proxy.password);
     if (type === 'tuic') {
-      if (p['udp-relay-mode'] !== undefined && !['native', 'quic'].includes(string(p['udp-relay-mode']))) throw unsupported;
-      if (p['congestion-controller'] !== undefined && !['cubic', 'new_reno', 'bbr', 'bbr_meta_v1', 'bbr_meta_v2'].includes(string(p['congestion-controller']))) throw unsupported;
-      auth = `${encodeURIComponent(required(p.uuid))}:${auth}`;
+      if (proxy.token === undefined) required(proxy.uuid);
+      if (proxy['udp-relay-mode'] !== undefined && !['native', 'quic'].includes(string(proxy['udp-relay-mode']))) throw unsupported;
+      if (proxy['congestion-controller'] !== undefined && !['cubic', 'new_reno', 'bbr', 'bbr_meta_v1', 'bbr_meta_v2'].includes(string(proxy['congestion-controller']))) throw unsupported;
     }
-    if (type === 'hysteria2' && (p.obfs !== undefined || p['obfs-password'] !== undefined)) {
-      if (!['salamander', 'gecko'].includes(required(p.obfs))) throw unsupported;
-      required(p['obfs-password']);
-    }
-    for (const field of ['up', 'down']) {
-      if (p[field] !== undefined) params.set(field, typeof p[field] === 'number' ? String(integer(p[field])) : required(p[field]));
+    if (type === 'hysteria2') {
+      if (proxy.fingerprint !== undefined && !normalizeCertificateFingerprint(string(proxy.fingerprint))) throw invalid;
+      if (proxy.obfs !== undefined || proxy['obfs-password'] !== undefined) {
+        if (!['salamander', 'gecko'].includes(required(proxy.obfs))) throw unsupported;
+        required(proxy['obfs-password']);
+      }
     }
   }
-  return `${type}://${auth}@${address}${params.size ? `?${params}` : ''}${name ? `#${encodeURIComponent(name)}` : ''}`;
+}
+
+const specialOutbounds = new Set([
+  'direct', 'reject', 'reject-drop', 'dns', 'pass', 'pass-rule', 'block', 'compatible', 'rematch', 'relay',
+  'exec', 'command', 'shell', 'script', 'external', 'tailscale', 'zerotier', 'easytier',
+  'select', 'url-test', 'fallback', 'load-balance',
+]);
+const inlinePlugins = new Set(['', 'obfs', 'v2ray-plugin', 'gost-plugin', 'shadow-tls', 'restls', 'jls', 'kcptun']);
+const localFields = /(?:^|-)(?:file|dir|command|cmd|exec|executable|socket)(?:-|$)|^(?:<<|script|planet|interface-name|routing-mark|(?:ca|cert|key|plugin|config)-path)$/u;
+const inlineCertificate = /^(?:-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\n-----END CERTIFICATE-----\s*)+$/u;
+const inlinePrivateKey = /^-----BEGIN ((?:[A-Z]+ )*PRIVATE KEY)-----\r?\n[A-Za-z0-9+/=,: \r\n-]+\n-----END \1-----\s*$/u;
+
+function clashJson(value: unknown, type: string, depth = 0, parentOption = ''): unknown {
+  if (depth > 64) throw invalid;
+  if (Array.isArray(value)) return value.map(item => clashJson(item, type, depth + 1));
+  if (value instanceof Map) {
+    const entries: [string, unknown][] = [];
+    for (const [key, field] of value) {
+      if (typeof key !== 'string') throw invalid;
+      // Mihomo matches option names case-insensitively and treats underscores as hyphens.
+      const option = key.toUpperCase().toLowerCase().replaceAll('_', '-');
+      if (key === '__proto__' || option === 'constructor' || option === 'prototype') throw unsupported;
+      if (parentOption === 'headers' && (typeof field === 'string' || (Array.isArray(field) && field.every(item => typeof item === 'string')))) {
+        entries.push([key, field]);
+        continue;
+      }
+      if (localFields.test(option) || (option === 'path' && depth === 0)) throw unsupported;
+      if (option === 'plugin' && (typeof field !== 'string' || !inlinePlugins.has(field))) throw unsupported;
+      if (['ca', 'cert', 'certificate', 'client-cert'].includes(option) && field !== '' && (typeof field !== 'string' || !inlineCertificate.test(field))) throw unsupported;
+      if ((option === 'private-key' || option === 'client-key') && field !== '') {
+        // WireGuard and MASQUE decode inline base64. TLS and SSH also accept filenames.
+        const base64Key = depth === 0 && (type === 'wireguard' || type === 'masque');
+        if (typeof field !== 'string' || !(base64Key ? /^[A-Za-z0-9+/]+={0,2}$/ : inlinePrivateKey).test(field)) throw unsupported;
+      }
+      entries.push([key, clashJson(field, type, depth + 1, option)]);
+    }
+    return Object.fromEntries(entries);
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return value;
+  throw invalid;
+}
+
+function checkedClashProxy(input: unknown): ClashProxy {
+  if (!(input instanceof Map)) throw invalid;
+  const rawType = required(input.get('type'));
+  const type = rawType === 'hy2' ? 'hysteria2' : rawType;
+  if (!/^[a-z][a-z0-9-]*$/u.test(type) || specialOutbounds.has(type)) throw unsupportedProtocol;
+  const proxy = record(clashJson(input, type));
+  validateCredentials(proxy, type);
+  if (type === 'wireguard' && Array.isArray(proxy.peers) && proxy.peers.length) {
+    for (const peer of proxy.peers) {
+      const { server, port } = record(peer);
+      validateHost(server);
+      validatePort(port);
+    }
+    if (proxy.server !== undefined) validateHost(proxy.server);
+    if (proxy.port !== undefined) validatePort(proxy.port);
+  } else {
+    validateHost(proxy.server);
+    const range = type === 'hysteria' || type === 'hysteria2' ? proxy.ports : type === 'mieru' ? proxy['port-range'] : undefined;
+    if (range !== undefined && range !== '') validatePorts(range);
+    if (!range || (proxy.port !== undefined && proxy.port !== 0 && proxy.port !== '0')) validatePort(proxy.port);
+  }
+  const name = proxy.name === undefined || proxy.name === '' ? `${type}-${proxy.server ?? 'peer'}` : required(proxy.name);
+  return { ...proxy, name, type };
 }
 
 // Buffer's base64 decoder accepts garbage and truncated input. Validate both the alphabet and padding bits.
@@ -202,9 +213,9 @@ const uriTls = `sni alpn ${insecureKeys}`;
 const uriStream = 'type host path serviceName service_name';
 const uriKeys = {
   ss: '',
-  vless: `${uriStream} ${uriTls} encryption security flow fp pbk sid`,
+  vless: `${uriStream} ${uriTls} encryption security flow fp pbk sid servername mode spx`,
   trojan: `${uriStream} ${uriTls} security fp`,
-  hysteria2: `${uriTls} obfs obfs-password obfs_password up upmbps down downmbps`,
+  hysteria2: `${uriTls} security mport pinSHA256 obfs obfs-password obfs_password up upmbps down downmbps`,
   tuic: `${uriTls} congestion_control congestion-controller udp_relay_mode`,
 };
 
@@ -235,7 +246,7 @@ function checkedUri(line: string): string {
     line = normalizeExternalVmessTls(line, body);
   } else {
     if (type === 'ss' && !line.split(/[?#]/, 1)[0]!.includes('@')) {
-      // Legacy SS encodes the entire authority; emit SIP002 so all three artifacts can consume it.
+      // Normalize legacy full-authority SS links for MihomoAdapter.
       const [, payload, suffix] = /^ss:\/\/([^?#]+)(.*)$/.exec(line) ?? [];
       const decoded = base64(payload ?? '');
       const at = decoded.lastIndexOf('@');
@@ -261,22 +272,34 @@ function checkedUri(line: string): string {
     if (network !== 'ws' && (params.has('host') || params.has('path'))) throw unsupported;
     if (network !== 'grpc' && (params.has('serviceName') || params.has('service_name'))) throw unsupported;
     if (params.has('encryption') && params.get('encryption') !== 'none') throw unsupported;
-    if (params.has('security') && !(type === 'trojan' ? ['tls'] : ['tls', 'none', 'reality']).includes(params.get('security')!)) throw unsupported;
+    if (type === 'vless') {
+      if (params.has('sni') && params.has('servername') && params.get('sni') !== params.get('servername')) throw invalid;
+      // gRPC mode has no effect on a TCP transport. Only accept the default Reality spider path.
+      if (params.has('mode') && !(network === 'tcp' && params.get('mode') === 'multi')) throw unsupported;
+      if (params.has('spx') && !(params.get('security') === 'reality' && params.get('spx') === '/')) throw unsupported;
+    }
+    if (params.has('security') && !((type === 'trojan' || type === 'hysteria2') ? ['tls'] : ['tls', 'none', 'reality']).includes(params.get('security')!)) throw unsupported;
     if (params.get('security') !== 'reality' && (params.has('pbk') || params.has('sid'))) throw unsupported;
   }
   const decoded = MihomoAdapter.parseProxyUri(line);
   if (!decoded) throw invalid;
-  // Apply the same address, auth, transport and TLS validation to all three formats.
-  clashUri(decoded);
+  validateHost(decoded.server);
+  validatePort(decoded.port);
+  string(decoded.name);
+  if (decoded.network && !['tcp', 'ws', 'grpc'].includes(string(decoded.network))) throw unsupported;
+  if (decoded.alpn !== undefined) validateAlpn(decoded.alpn);
+  if (decoded.ports !== undefined) validatePorts(decoded.ports);
+  validateCredentials(decoded, type);
   return line;
 }
 
 export function parseExternalSubscription(content: string): ParseResult {
   const urls: string[] = [];
+  const clashProxies: ClashProxy[] = [];
   const counts = new Map<string, number>();
   const skip = (reason: string) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
-  const add = <T>(item: T, convert: (value: T) => string) => {
-    try { urls.push(convert(item)); }
+  const add = (collect: () => void) => {
+    try { collect(); }
     catch (error) { skip(error === unsupportedProtocol || error === unsupported || error === unsupportedSsCipher ? error : invalid); }
   };
   try {
@@ -285,19 +308,19 @@ export function parseExternalSubscription(content: string): ParseResult {
     const lines = input.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
     const uriStart = /^[a-z][a-z\d+.-]*:\/\//i;
     if (lines.length && uriStart.test(lines[0]!)) {
-      for (const line of lines) add(line, checkedUri);
+      for (const line of lines) add(() => urls.push(checkedUri(line)));
     } else {
-      const doc = YAML.parseDocument(input, { prettyErrors: false, logLevel: 'silent' });
+      const doc = YAML.parseDocument(input, { prettyErrors: false, logLevel: 'silent', merge: true });
       if (doc.errors.length || doc.warnings.length) throw invalid;
       if (YAML.isMap(doc.contents)) {
         const proxies = doc.contents.get('proxies', true);
         if (!YAML.isSeq(proxies)) throw invalid;
-        for (const proxy of proxies.toJS(doc, { maxAliasCount: 50 })) add(proxy, clashUri);
+        for (const proxy of proxies.toJS(doc, { mapAsMap: true, maxAliasCount: 50 })) add(() => clashProxies.push(checkedClashProxy(proxy)));
       } else if (YAML.isScalar(doc.contents) && doc.contents.type === 'PLAIN' && lines.some(line => uriStart.test(line))) {
-        for (const line of lines) add(line, checkedUri);
+        for (const line of lines) add(() => urls.push(checkedUri(line)));
       } else throw invalid;
     }
-    if (!urls.length && !counts.size) skip('订阅中没有代理节点');
+    if (!urls.length && !clashProxies.length && !counts.size) skip('订阅中没有代理节点');
   } catch { skip('订阅格式无效'); }
-  return { urls, skipReasons: Array.from(counts, ([reason, count]) => ({ reason, count })) };
+  return { urls, clashProxies, skipReasons: Array.from(counts, ([reason, count]) => ({ reason, count })) };
 }

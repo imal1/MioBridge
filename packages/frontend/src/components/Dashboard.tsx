@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import type { ApiStatus } from '@/lib/api'
 import type { ArtifactState, ClusterStatus } from '@/lib/types'
 import { apiService } from '@/lib/api'
+import { errorMessage } from '@/lib/errorMessage'
 import { copyText } from '@/lib/clipboard'
 import { useSubscriptionAddress } from '@/lib/subscriptionAddress'
 import {
@@ -24,18 +25,6 @@ interface DashboardProps {
   initialCluster?: ClusterStatus | null
   initialStatus?: ApiStatus | null
   initialError?: string | null
-}
-
-const FILES = [
-  { name: 'raw.txt', label: '原始链接', key: 'rawExists' },
-  { name: 'subscription.txt', label: 'Base64 订阅', key: 'subscriptionExists' },
-  { name: 'clash.yaml', label: 'Clash 配置', key: 'clashExists' },
-] as const
-
-const ARTIFACT_LABEL: Record<string, string> = {
-  'raw.txt': '原始链接',
-  'subscription.txt': 'Base64 订阅',
-  'clash.yaml': 'Clash 配置',
 }
 
 function freshnessLabel(value: ArtifactState['freshness']) {
@@ -98,7 +87,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
   const [checking, setChecking] = useState(false)
 
   // Readiness (preserved from prior overview logic).
-  const missingFiles = status ? FILES.filter(f => !status[f.key]) : FILES
+  const clashExists = Boolean(status?.clashExists)
   const managedNodes = cluster?.nodes || []
   const undeployedNodes = managedNodes.filter(n => !n.agent?.deployed)
   const configuredKernels = managedNodes.flatMap(n => n.configuredKernels.map(c => ({ node: n, config: c })))
@@ -111,12 +100,12 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
     { label: '服务器 Agent', ok: agentReady, desc: managedNodes.length === 0 ? '尚未添加服务器' : undeployedNodes.length ? `${undeployedNodes.length} 台服务器待部署` : '所有服务器 Agent 已部署' },
     { label: '协议内核', ok: configuredKernels.length > 0 && healthyKernels.length === configuredKernels.length, desc: configuredKernels.length === 0 ? '等待服务器上报' : `${healthyKernels.length}/${configuredKernels.length} 可用` },
     { label: 'mihomo 转换', ok: Boolean(status?.mihomoAvailable), desc: status?.mihomoAvailable ? status.mihomoVersion || '版本未知' : '服务器未安装；运行 miobridge setup --yes' },
-    { label: '文件写入', ok: missingFiles.length === 0, desc: missingFiles.length ? `缺少 ${missingFiles.map(f => f.name).join('、')}` : '三个输出订阅文件均可用' },
+    { label: '文件写入', ok: clashExists, desc: clashExists ? 'Clash 订阅文件可用' : '缺少 clash.yaml' },
   ]
 
   const offline = cluster ? cluster.totalNodes - cluster.onlineNodes : 0
   const statCells = [
-    { label: '代理节点', value: status?.nodesCount ?? cluster?.totalProxies ?? 0, sub: missingFiles.length === 0 ? 'raw.txt / clash.yaml 已生成' : '订阅文件待生成', color: toneColor.success },
+    { label: '代理节点', value: status?.nodesCount ?? cluster?.totalProxies ?? 0, sub: clashExists ? 'clash.yaml 已生成' : '订阅文件待生成', color: toneColor.success },
     { label: '服务器在线', value: cluster ? `${cluster.onlineNodes}/${cluster.totalNodes}` : '—', sub: offline > 0 ? `${offline} 台服务器心跳中断` : '全部在线', color: offline > 0 ? toneColor.warning : toneColor.success },
     { label: '活动任务', value: activeTasks.length, sub: activeTasks[0] ? `${activeTasks[0].nodeId} · ${activeTasks[0].component}` : '无进行中任务', color: toneColor.info },
     { label: '来源', value: metrics?.snapshot.sources ?? '—', sub: '预检与就绪状态见订阅页', color: toneColor.info },
@@ -148,18 +137,19 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
     setChecking(true)
     try {
       const response = await validateArtifacts.mutateAsync(undefined)
-      const invalid = response.data?.artifacts.filter(i => !i.valid).length || 0
-      if (invalid > 0) toast.warning(`${invalid} 个订阅文件未通过验证`)
-      else toast.success('三个正式订阅文件均通过验证')
+      const clash = response.data?.artifacts.find(item => item.name === 'clash.yaml')
+      if (!response.success || !clash) toast.error(errorMessage(response.error, 'Clash 订阅文件验证失败'))
+      else if (!clash.valid) toast.warning('Clash 订阅文件未通过验证')
+      else toast.success('Clash 订阅文件通过验证')
     } finally { setChecking(false) }
   }, [validateArtifacts])
 
   return (
     <>
-      <WelcomeGuide visible={artifacts.length === 3 && artifacts.every(item => !item.exists) && (cluster?.totalNodes ?? 2) <= 1} />
+      <WelcomeGuide visible={artifacts.length === 1 && artifacts.every(item => !item.exists) && (cluster?.totalNodes ?? 2) <= 1} />
       <PageHeader
         title="总览"
-        description={`订阅生成、节点与订阅文件的当前状态。最近生成 ${formatDate(status?.clashLastUpdated || status?.subscriptionLastUpdated)}。`}
+        description={`订阅生成、节点与订阅文件的当前状态。最近生成 ${formatDate(status?.clashLastUpdated)}。`}
         actions={(
           <>
             <Button asChild size="sm" variant="default"><Link to="/nodes"><Plus size="1em" />添加服务器</Link></Button>
@@ -194,10 +184,10 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
           <div className="flex items-center justify-between px-[18px] pb-2.5 pt-[14px]">
             <div>
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>输出订阅文件</h2>
-              <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>三个正式订阅文件的状态与分发入口</p>
+              <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>Clash 配置的状态与分发入口</p>
             </div>
             <Button size="sm" variant="outline" onClick={validate} disabled={checking}>
-              {checking ? '验证中…' : '验证全部'}
+              {checking ? '验证中…' : '验证 Clash 配置'}
             </Button>
           </div>
           {session.isError && <Alert variant="destructive">{session.error.message} <Button size="sm" variant="link" onClick={() => void session.refetch()}>重试读取地址</Button></Alert>}
@@ -218,7 +208,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
                 return (
                   <TableRow key={item.name} className="@max-xl:grid @max-xl:grid-cols-2">
                     <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
-                      <span style={{ fontWeight: 600, fontSize: 12.5 }}>{ARTIFACT_LABEL[item.name] ?? item.name}</span><br />
+                      <span style={{ fontWeight: 600, fontSize: 12.5 }}>Clash 配置</span><br />
                       <span className="signal-mono" style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>/{item.name}</span>
                     </TableCell>
                     <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>

@@ -69,7 +69,7 @@ const ConvertModal = ({ isOpen, onClose }: ConvertModalProps) => {
             订阅内容转换
           </DialogTitle>
           <DialogDescription>
-            输入原始订阅文本（raw.txt 格式），转换为 Clash YAML 配置
+            输入节点链接，转换为 Clash YAML 配置
           </DialogDescription>
         </DialogHeader>
 

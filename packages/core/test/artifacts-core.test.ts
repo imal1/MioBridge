@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import YAML from 'yaml';
 import {
-  ArtifactService, ExternalSourceService, FileStateStore, MioBridgeCore, createRuntimePaths, createStateStore,
+  ArtifactService, ExternalSourceService, FileStateStore, MihomoAdapter, MioBridgeCore, createRuntimePaths, createStateStore,
   type CoreLogger, type RemoteSourceCollector,
 } from '../src/index.js';
 
@@ -17,8 +18,16 @@ async function setup() {
   return { root, config };
 }
 
+function renderLinks(content: string) {
+  return YAML.stringify({ proxies: content.split('\n').map(link => {
+    const proxy = MihomoAdapter.parseProxyUri(link);
+    if (!proxy) throw new Error('invalid Clash proxy');
+    return proxy;
+  }) });
+}
+
 describe('ArtifactService', () => {
-  it('writes exact raw/Base64/Clash bytes, preserves source order, and creates a deterministic backup', async () => {
+  it('publishes only Clash, preserves source order, and backs up the exact published bytes', async () => {
     const { config } = await setup();
     const local = 'vless://id@local.example:443#local';
     const remote = 'trojan://secret@remote.example:443#remote';
@@ -26,20 +35,26 @@ describe('ArtifactService', () => {
       config, logger, now: () => new Date('2026-07-12T10:11:12.000Z'),
       local: { isAvailable: async () => true, extractNodeUrls: async () => [`\u001b[32m${local}\u001b[0m`] },
       remote: { collectRemoteNodeSources: async () => ({ sources: [{ url: remote, kernel: 'xray', nodeId: 'r1', location: '香港' }], errors: ['partial'] }) },
-      clash: { checkHealth: async () => true, convertToClashByContent: async content => `proxies:\n${content}\n` },
+      clash: { checkHealth: async () => true, convertToClashByContent: async content => renderLinks(content) },
     });
     const result = await service.updateSubscription();
-    const raw = await readFile(join(config.staticDir, 'raw.txt'), 'utf8');
-    const encoded = await readFile(join(config.staticDir, 'subscription.txt'), 'utf8');
-    expect(raw).toBe(`${local}\n${remote}`);
-    expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe(raw);
-    expect(await readFile(join(config.staticDir, 'clash.yaml'), 'utf8')).toContain('proxies:');
-    expect(result.backupCreated).toBe(join(config.backupDir, 'subscription_2026-07-12T10-11-12.txt'));
-    expect(await readFile(result.backupCreated, 'utf8')).toBe(encoded);
+    const bytes = await service.getFileContent('clash.yaml');
+    expect(YAML.parse(bytes.toString()).proxies).toEqual([
+      { ...MihomoAdapter.parseProxyUri(local), name: '本机 local' },
+      { ...MihomoAdapter.parseProxyUri(remote), name: '香港 remote' },
+    ]);
+    expect(await readdir(config.staticDir)).toEqual(['clash.yaml']);
+    expect(dirname(result.backupCreated)).toBe(config.backupDir);
+    expect(basename(result.backupCreated)).toMatch(/2026-07-12T10-11-12\.yaml$/);
+    expect(await readFile(result.backupCreated)).toEqual(bytes);
+    for (const legacy of ['raw.txt', 'subscription.txt']) {
+      await writeFile(join(config.staticDir, legacy), 'stale credentials');
+      await expect(service.getFileContent(legacy)).rejects.toThrow();
+    }
     expect(result.warnings).toEqual(['节点: partial']);
   });
 
-  it('keeps raw artifacts on Clash failure and never replaces old files on total source failure', async () => {
+  it('rejects Clash conversion and total source failures while preserving the last published bytes', async () => {
     const { config } = await setup();
     const usable = 'vless://id@usable.example:443#usable';
     const failingClash = new ArtifactService({ config, logger,
@@ -47,18 +62,21 @@ describe('ArtifactService', () => {
       remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
       clash: { checkHealth: async () => false, convertToClashByContent: async () => '' },
     });
-    expect((await failingClash.updateSubscription()).clashGenerated).toBe(false);
-    expect(await readFile(join(config.staticDir, 'raw.txt'), 'utf8')).toBe(usable);
-    await writeFile(join(config.staticDir, 'raw.txt'), 'old-raw');
-    await writeFile(join(config.staticDir, 'subscription.txt'), 'old-subscription');
+    await failingClash.ensureDirectories();
+    const published = 'proxies:\n  - name: old\n';
+    await writeFile(join(config.staticDir, 'clash.yaml'), published);
+    await expect(failingClash.updateSubscription()).rejects.toThrow('转换结果不包含有效的代理配置');
+    expect((await failingClash.getFileContent('clash.yaml')).toString()).toBe(published);
+    expect(await readdir(config.backupDir)).toEqual([]);
     const failedRemote: RemoteSourceCollector = { collectRemoteNodeSources: async () => { throw new Error('remote failed'); } };
     const totalFailure = new ArtifactService({ config, logger,
       local: { isAvailable: async () => true, extractNodeUrls: async () => { throw new Error('local failed'); } },
       remote: failedRemote, clash: { checkHealth: async () => true, convertToClashByContent: async () => '' },
     });
     await expect(totalFailure.updateSubscription()).rejects.toThrow('没有找到有效的代理URL');
-    expect(await readFile(join(config.staticDir, 'raw.txt'), 'utf8')).toBe('old-raw');
-    expect(await readFile(join(config.staticDir, 'subscription.txt'), 'utf8')).toBe('old-subscription');
+    expect((await totalFailure.getFileContent('clash.yaml')).toString()).toBe(published);
+    expect(await readdir(config.staticDir)).toEqual(['clash.yaml']);
+    expect(await readdir(config.backupDir)).toEqual([]);
   });
 
   it('writes the Clash config even when mihomo is unavailable, flagging it as unvalidated', async () => {
@@ -76,7 +94,7 @@ describe('ArtifactService', () => {
     expect(await readFile(join(config.staticDir, 'clash.yaml'), 'utf8')).toContain('proxies:');
   });
 
-  it('publishes every unique kernel source from multiple managed nodes into all three artifacts', async () => {
+  it('publishes every unique kernel source from multiple managed nodes in the Clash configuration', async () => {
     const { config } = await setup();
     const sources = ['node-a', 'node-b'].flatMap((nodeId, nodeIndex) =>
       (['sing-box', 'xray', 'v2ray'] as const).map((kernel, kernelIndex) => ({
@@ -86,29 +104,18 @@ describe('ArtifactService', () => {
         location: nodeIndex === 0 ? '香港' : '日本',
       })),
     );
-    let clashInput = '';
     const service = new ArtifactService({
       config, logger,
       local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
       remote: { collectRemoteNodeSources: async () => ({ sources, errors: [] }) },
-      clash: {
-        checkHealth: async () => true,
-        convertToClashByContent: async content => { clashInput = content; return `proxies:\n${content}\n`; },
-      },
+      clash: { checkHealth: async () => true, convertToClashByContent: async content => renderLinks(content) },
     });
 
-    const result = await service.updateSubscription();
-    const raw = await readFile(join(config.staticDir, 'raw.txt'), 'utf8');
-    const encoded = await readFile(join(config.staticDir, 'subscription.txt'), 'utf8');
-    expect(result.nodesCount).toBe(6);
-    expect(raw.split('\n')).toHaveLength(6);
-    expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe(raw);
-    for (const source of sources) {
-      expect(raw).toContain(source.url);
-      expect(decodeURIComponent(clashInput)).toContain(source.nodeId);
-      expect(decodeURIComponent(clashInput)).toContain(source.kernel);
-    }
-    expect(await readFile(join(config.staticDir, 'clash.yaml'), 'utf8')).toContain('proxies:');
+    expect((await service.updateSubscription()).nodesCount).toBe(6);
+    const clash = YAML.parse((await service.getFileContent('clash.yaml')).toString());
+    expect(clash.proxies).toEqual(sources.map(({ url, location, nodeId, kernel }) => ({
+      ...MihomoAdapter.parseProxyUri(url), name: `${location} ${nodeId}-${kernel}`,
+    })));
   });
 
   it('keeps the hy2 alias when aggregating multiple local config outputs', async () => {
@@ -139,12 +146,13 @@ describe('ArtifactService', () => {
       remote: { collectRemoteNodeSources: async () => ({
         sources: [{ url: unspecified, kernel: 'sing-box', nodeId: 'bad-agent', location: '本机' }], errors: [],
       }) },
-      clash: { checkHealth: async () => true, convertToClashByContent: async content => `proxies:\n${content}\n` },
+      clash: { checkHealth: async () => true, convertToClashByContent: async content => renderLinks(content) },
     });
 
     const result = await service.updateSubscription();
     expect(result.nodesCount).toBe(1);
-    expect(await readFile(join(config.staticDir, 'raw.txt'), 'utf8')).toBe(usable);
+    expect(YAML.parse((await service.getFileContent('clash.yaml')).toString()).proxies)
+      .toEqual([{ ...MihomoAdapter.parseProxyUri(usable), name: '本机 usable' }]);
     expect(result.warnings).toEqual([
       '节点 local 内核 sing-box 返回了不可路由的回环或监听地址，已跳过',
       '节点 bad-agent 内核 sing-box 返回了不可路由的回环或监听地址，已跳过',
@@ -158,7 +166,7 @@ async function externalFixture() {
   const feed = Array.from({ length: 4 }, (_, i) => `trojan://pass@feed${i}.example:443#node${i}`).join('\n');
   const fetch = vi.fn(async () => feed);
   const managed = ['vless://id@managed.example:443#managed'];
-  const convert = vi.fn(async (content: string) => `proxies:\n${content}`);
+  const convert = vi.fn(async (content: string) => renderLinks(content));
   const open = () => {
     const state = new FileStateStore(paths);
     const external = new ExternalSourceService(state, fetch);
@@ -169,7 +177,7 @@ async function externalFixture() {
     });
     return { artifacts, external, state };
   };
-  const files = () => Promise.all(['raw.txt', 'subscription.txt', 'clash.yaml'].map(name => readFile(join(config.staticDir, name), 'utf8')));
+  const files = () => readFile(join(config.staticDir, 'clash.yaml'), 'utf8');
   return { open, fetch, managed, convert, feed, files };
 }
 
@@ -196,15 +204,17 @@ it('recovers the last publication from revision-only metadata and keeps its base
   await artifacts.updateSubscription();
   const before = await files();
   const key = 'external-subscriptions/sources.json';
-  const [{ acceptedUrls, ...record }] = JSON.parse((await state.get(key))!);
-  await state.set(key, JSON.stringify([{ ...record, urls: ['trojan://pass@rejected.example:443#rejected'] }]));
+  const [{ revision, url }] = JSON.parse((await state.get(key))!);
+  const [summary] = await external.list();
+  await state.set(key, JSON.stringify([{ ...summary, revision, url, urls: ['trojan://pass@rejected.example:443#rejected'] }]));
   const published = JSON.parse((await state.get('artifact-state/sources.json'))!);
   for (const source of published) delete source.externalSourceId;
   await state.set('artifact-state/sources.json', JSON.stringify(published));
   fetch.mockRejectedValue(new Error('upstream timeout'));
   const recovered = await open().artifacts.preflight();
-  expect(recovered.externalSources).toMatchObject([{ status: 'cached', nodeCount: acceptedUrls.length }]);
-  expect(recovered.snapshot!.sources.map(source => source.url).join('\n')).toBe(before[0]);
+  expect(recovered.externalSources).toMatchObject([{ status: 'cached', nodeCount: 4 }]);
+  await open().artifacts.updateSubscription({ snapshot: recovered.snapshot! });
+  expect(await files()).toBe(before);
   await external.update(id, { url: 'https://feed.example/rotated' });
   await expect(artifacts.updateSubscription()).rejects.toMatchObject({ previous: 5, current: 1 });
   await external.remove(id);
@@ -246,15 +256,13 @@ it.each(['drop', 'conversion'] as const)('uses the accepted feed after %s reject
   expect(await files()).toEqual(before);
 });
 
-it('retains a managed WireGuard link and blocks a mixed replacement even when forced', async () => {
+it('preserves the last good Clash file when an unsupported managed link blocks a forced mixed publication', async () => {
   const { open, managed, files } = await externalFixture();
   const { artifacts, external } = open();
   const wireguard = 'wireguard://private@wg.example:51820#tunnel';
-  managed.push(wireguard);
   await artifacts.updateSubscription();
   const before = await files();
-  expect(before[0]).toContain(wireguard);
-  expect(Buffer.from(before[1]!, 'base64').toString()).toBe(before[0]);
+  managed.push(wireguard);
   await external.create({ name: 'feed', url: 'https://feed.example/subscription' });
   const preflight = await artifacts.preflight();
   expect(preflight.ready).toBe(false);
@@ -279,12 +287,15 @@ describe('MioBridgeCore', () => {
       remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) }, mihomo, uptime: () => 42,
     });
     await core.updateSubscription();
+    await writeFile(join(paths.dataDir, 'raw.txt'), 'legacy-one\nlegacy-two');
     const status = await core.getStatus();
+    expect(status).not.toHaveProperty('rawExists');
+    expect(status).not.toHaveProperty('subscriptionExists');
     expect(core.config.getAppVersion()).toBe('9.8.7');
-    expect(status).toMatchObject({ subscriptionExists: true, clashExists: true, rawExists: true, nodesCount: 1, mihomoAvailable: true, mihomoVersion: '1.2.3', uptime: 42, version: '9.8.7', gitCommit: 'abc123' });
+    expect(status).toMatchObject({ clashExists: true, nodesCount: 1, mihomoAvailable: true, mihomoVersion: '1.2.3', uptime: 42, version: '9.8.7', gitCommit: 'abc123' });
     await writeFile(join(paths.logDir, 'combined.log'), '2026-07-12T00:00:00Z INFO ready\n2026-07-12T00:00:01Z ERROR failed\n');
     expect((await core.getLocalLogs({ level: 'error' })).entries.map(entry => entry.content)).toEqual(['2026-07-12T00:00:01Z ERROR failed']);
     const metrics = await core.getMetricsSnapshot();
-    expect(metrics).toMatchObject({ version: '9.8.7', uptime: 42, proxies: 1, mihomoAvailable: true, artifacts: { raw: { exists: true }, subscription: { exists: true }, clash: { exists: true } }, lastGeneration: { status: 'success' } });
+    expect(metrics).toMatchObject({ version: '9.8.7', uptime: 42, proxies: 1, mihomoAvailable: true, artifacts: { clash: { exists: true } }, lastGeneration: { status: 'success' } });
   });
 });

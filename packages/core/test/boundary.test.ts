@@ -56,7 +56,7 @@ describe('@miobridge/core package boundary', () => {
       if (core.config.getAppVersion() !== 'test') process.exit(2);
       await core.updateSubscription();
       const status = await core.getStatus();
-      if (!status.subscriptionExists || status.nodesCount !== 1) process.exit(3);
+      if (!status.clashExists || status.nodesCount !== 1) process.exit(3);
     `;
     const args = runtime === 'bun' ? ['-e', script] : ['--input-type=module', '-e', script];
     const exitCode = await new Promise<number | null>((resolveExit, reject) => {

@@ -21,7 +21,7 @@ const STEP_LABELS: Record<SubscriptionJob['step'], string> = {
   collect: '采集', parse: '解析', deduplicate: '去重', encode: '编码', convert: 'mihomo 转换',
   validate: '验证', publish: '原子发布', backup: '备份', done: '完成',
 }
-const ARTIFACT_LABEL: Record<string, string> = { 'raw.txt': 'raw.txt', 'subscription.txt': 'subscription.txt', 'clash.yaml': 'clash.yaml' }
+
 
 
 function freshnessLabel(v: ArtifactState['freshness']) {
@@ -113,9 +113,9 @@ export default function SubscriptionPage() {
   const [last, prev] = jobs.filter(j => j.status === 'succeeded' || j.status === 'partial')
   const dropOk = !last || !prev || prev.nodesGenerated === 0 || (last.nodesGenerated - prev.nodesGenerated) / prev.nodesGenerated >= -((policy?.nodeDropPercent ?? 30) / 100)
   const checks = [
-    ...artifacts.map(a => ({ label: ARTIFACT_LABEL[a.name] ?? a.name, detail: `${formatBytes(a.size)} · ${freshnessLabel(a.freshness)}`, ok: a.valid && a.freshness === 'fresh' })),
+    ...artifacts.map(a => ({ label: a.name, detail: `${formatBytes(a.size)} · ${freshnessLabel(a.freshness)}`, ok: a.valid && a.freshness === 'fresh' })),
     { label: 'mihomo 转换器', detail: status?.mihomoAvailable ? status.mihomoVersion || '已安装' : '未安装', ok: Boolean(status?.mihomoAvailable) },
-    { label: '公共兼容 URL', detail: '/raw.txt · /subscription.txt · /clash.yaml', ok: allExist },
+    { label: '公共兼容 URL', detail: '/clash.yaml', ok: allExist },
     { label: '节点突降阈值', detail: last && prev ? `较上次 ${prev.nodesGenerated} → ${last.nodesGenerated}，阈值 ${policy?.nodeDropPercent ?? 30}%` : '暂无对比数据', ok: dropOk },
   ]
 
@@ -163,7 +163,7 @@ export default function SubscriptionPage() {
           <p style={{ margin: 0, fontSize: 12.5 }}>
             <strong>{preflight.ready ? '生成前检查通过' : '生成被阻断'}</strong>{' — '}
             {preflight.ready
-              ? `预计从 ${preflight.sourcesTotal} 个来源生成约 ${preflight.nodesEstimated} 个节点；管线：采集 → 解析 → 去重 → 编码 → mihomo 转换 → 验证 → 原子发布 → 备份。`
+              ? `预计从 ${preflight.sourcesTotal} 个来源生成约 ${preflight.nodesEstimated} 个节点；管线：采集 → mihomo 转换 → 验证 → 原子发布 → 备份。`
               : preflight.blockingErrors.join('；')}
           </p>
         </Alert>

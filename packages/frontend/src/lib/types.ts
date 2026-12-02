@@ -106,7 +106,6 @@ export interface NodeStatus {
   lastErrorAt?: string;
   latency?: number;
   nodesCount?: number;
-  subscriptionExists?: boolean;
   clashExists?: boolean;
   mihomoAvailable?: boolean;
   mihomoVersion?: string;
@@ -222,7 +221,7 @@ export interface SubscriptionJob {
 }
 
 export interface ArtifactState {
-  name: 'raw.txt' | 'subscription.txt' | 'clash.yaml';
+  name: 'clash.yaml';
   exists: boolean;
   valid: boolean;
   size: number;
@@ -252,7 +251,7 @@ export interface MetricsSnapshot {
   sources: number;
   proxies: number;
   mihomoAvailable: boolean;
-  artifacts: Record<'raw' | 'subscription' | 'clash', { exists: boolean; ageSeconds?: number; size?: number }>;
+  artifacts: Record<'clash', { exists: boolean; ageSeconds?: number; size?: number }>;
   lastGeneration?: { status: 'success' | 'partial' | 'failed'; timestamp: string; durationMs?: number };
 }
 

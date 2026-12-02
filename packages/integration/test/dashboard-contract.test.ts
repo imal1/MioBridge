@@ -25,10 +25,10 @@ const STREAMING = (path: string) => path.endsWith('/events');
  * export. Each is asserted separately where its own shape matters.
  */
 const NON_JSON = new Set([
-  '/raw.txt', '/subscription.txt', '/clash.yaml', '/health',
+  '/clash.yaml', '/health',
   '/api/deployments/{id}/logs', '/api/config/export',
   // Artifact bodies and the OpenAPI document itself are not enveloped.
-  '/api/file/raw', '/api/file/subscription', '/api/file/clash', '/api/openapi.json',
+  '/api/file/clash', '/api/openapi.json',
 ]);
 
 const document = (await app.inject({ method: 'GET', url: '/api/openapi.json' })).json() as {
@@ -87,9 +87,6 @@ describe('registered routes outside the openapi document', () => {
       'DELETE /api/cluster/nodes',
       'GET /api/cluster/health',
       'GET /api/diagnose/mihomo',
-      'GET /api/file/clash',
-      'GET /api/file/raw',
-      'GET /api/file/subscription',
       'GET /api/openapi.json',
       'GET /api/status',
       'GET /api/test/protocols',

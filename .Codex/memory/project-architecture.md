@@ -22,8 +22,9 @@ metadata:
   discovery by default; legacy sing-box-only local profiles are filled forward.
   Direct local sing-box collection remains a compatibility source; exact URLs
   are deduplicated.
-- Cluster proxy totals and generated artifacts use exact-URL global deduplication;
-  Clash-only naming prefixes region and appends the source URL on name conflicts.
+- Managed-only subscriptions deduplicate exact URLs. When external feeds participate,
+  equivalent connections merge across sources. Clash names include the configured
+  region or display name and use numeric suffixes to resolve collisions.
 - `@miobridge/core` composes artifact generation and status through the explicit
   `MioBridgeCore` facade; runtime paths, state, kernels, metadata, clock, and
   source collectors are injected without frontend imports or module singletons.
@@ -91,8 +92,11 @@ metadata:
 - 2026-11-08: AuthService separates admin sessions and subscription tokens; production Fastify startup enforces API authentication. ArtifactService serializes publication with an atomic file-store lock and guards source-count drops before publication. Agent collection is asynchronous and cached; heartbeat and source refresh have separate TTLs.
 - `MioBridgeCore.externalSources` persists external HTTP(S) feed configuration and
   last-good nodes in `StateStore`. Manual and scheduled jobs use the same artifact
-  preflight. Mixed subscriptions deduplicate by connection fields and share final
-  node names across raw, Base64 and the local Clash template.
+  preflight. Mixed subscriptions deduplicate by connection fields and reserve
+  local policy-group names before naming their nodes.
 
 - #55/#57: `MioBridgeCore.externalSources` owns upstream URLs, last-good nodes and safe summaries. Manual and scheduled generation collect through `ArtifactService.preflight`. Replacing or disabling a source invalidates its revision before publication.
 - #56/#58: Subscription and Manage are the two primary destinations. Deep links target the appropriate management view. AI Elements Task and Terminal and their shadcn/ui primitives are bundled with the static Dashboard.
+- `clash.yaml` is the sole published subscription and backup format. External Clash
+  feeds supply native proxy objects. Link lists and Base64 subscriptions remain
+  supported as upstream inputs. Rules and policy groups come from the local template.

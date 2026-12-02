@@ -12,8 +12,6 @@ const metrics = {
   proxies: 8,
   mihomoAvailable: true,
   artifacts: {
-    raw: { exists: true, ageSeconds: 10, size: 100 },
-    subscription: { exists: true, ageSeconds: 20, size: 200 },
     clash: { exists: false },
   },
   lastGeneration: { status: 'partial' as const, timestamp: '2026-01-01T00:00:00.000Z', durationMs: 321 },
@@ -23,7 +21,7 @@ function createCore(overrides: Partial<CliCore> = {}): CliCore {
   return {
     updateSubscription: vi.fn(async () => ({
       success: true, message: 'updated', timestamp: '2026-01-01T00:00:00.000Z',
-      nodesCount: 2, clashGenerated: true, backupCreated: '/runtime/backup.txt',
+      nodesCount: 2, clashGenerated: true, backupCreated: '/runtime/backup/clash_2026-01-01T00-00-00.yaml',
     })),
     getStatus: vi.fn(async () => status),
     getConfigPath: vi.fn(() => '/runtime/config.yaml'),
@@ -55,9 +53,7 @@ function harness(core: CliCore) {
 }
 
 const status = {
-  subscriptionExists: true,
   clashExists: false,
-  rawExists: true,
   mihomoAvailable: false,
   uptime: 12,
   version: '9.8.7',
@@ -314,13 +310,13 @@ describe('CLI command contract', () => {
   it('uses one injected composition for update', async () => {
     const updateSubscription = vi.fn(async () => ({
       success: true, message: 'updated', timestamp: '2026-01-01T00:00:00.000Z',
-      nodesCount: 2, clashGenerated: true, backupCreated: '/runtime/backup.txt',
+      nodesCount: 2, clashGenerated: true, backupCreated: '/runtime/backup/clash_2026-01-01T00-00-00.yaml',
     }));
     const run = harness(createCore({ updateSubscription }));
     expect(await runCli(['update'], run.dependencies)).toBe(0);
     expect(run.createCore).toHaveBeenCalledTimes(1);
     expect(updateSubscription).toHaveBeenCalledTimes(1);
-    expect(run.stdout).toEqual(['updated\nNodes: 2\nClash generated: yes\nBackup: /runtime/backup.txt']);
+    expect(run.stdout).toEqual(['updated\nNodes: 2\nClash generated: yes\nBackup: /runtime/backup/clash_2026-01-01T00-00-00.yaml']);
     expect(run.stderr).toEqual([]);
   });
 
@@ -335,6 +331,7 @@ describe('CLI command contract', () => {
 
   it('formats human status and maps usage/domain failures to exit codes', async () => {
     expect(formatStatus(status)).toContain('Nodes: 3');
+    expect(formatStatus(status)).not.toMatch(/Raw sources:|Subscription:/);
     const invalid = harness(createCore());
     expect(await runCli(['nope'], invalid.dependencies)).toBe(2);
     expect(invalid.stderr[0]).toContain('Unknown command');
@@ -346,13 +343,13 @@ describe('CLI command contract', () => {
     expect(failed.stderr).toEqual(['Error: no sources']);
   });
 
-  it('keeps update JSON pure and maps partial success to exit code 3', async () => {
+  it('keeps update JSON pure and returns exit code 1 when Clash generation fails', async () => {
     const result = {
-      success: true, message: 'raw generated, clash unavailable', timestamp: '2026-01-01T00:00:00.000Z',
-      nodesCount: 2, clashGenerated: false, backupCreated: '/runtime/backup.txt', warnings: ['mihomo unavailable'],
+      success: false, message: 'Clash generation failed', timestamp: '2026-01-01T00:00:00.000Z',
+      nodesCount: 2, clashGenerated: false, backupCreated: '', warnings: ['mihomo unavailable'],
     };
     const run = harness(createCore({ updateSubscription: vi.fn(async () => result) }));
-    expect(await runCli(['update', '--json'], run.dependencies)).toBe(3);
+    expect(await runCli(['update', '--json'], run.dependencies)).toBe(1);
     expect(run.stdout).toEqual([JSON.stringify(result)]);
     expect(run.stderr).toEqual([]);
     expect(JSON.parse(run.stdout[0]!)).toEqual(result);
@@ -452,6 +449,7 @@ describe('CLI command contract', () => {
 
     expect(formatMetrics(metrics)).toContain('Nodes: 2/3 online');
     expect(formatMetrics(metrics)).toContain('Clash: no');
+    expect(formatMetrics(metrics)).not.toMatch(/Raw:|Subscription:/);
     expect(formatMetrics(metrics)).toContain('Last generation: partial');
   });
 

@@ -104,7 +104,7 @@ describe('ExternalSources', () => {
     })
     renderWithClient(<ExternalSources />)
     await screen.findByText(/暂无外部订阅源/)
-    click('生成订阅')
+    click('更新订阅')
     const row = within(await screen.findByRole('listitem'))
     expect(row.getByText('刷新失败')).toBeDefined()
     expect(row.getByText(/解析失败/)).toBeDefined()

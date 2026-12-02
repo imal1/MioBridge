@@ -53,22 +53,20 @@ it('authenticates source CRUD and publishes a mixed subscription through the rea
     expect(job).toMatchObject({ nodesGenerated: 3, externalSources: [{ id, status: 'success', nodeCount: 3 }] });
     expect(JSON.stringify(job)).not.toContain('feed-secret');
     expect(feed).toHaveBeenCalledTimes(2);
-    const artifact = (name: string) => readFile(join(paths.dataDir, name), 'utf8');
-    const raw = await artifact('raw.txt');
-    expect(Buffer.from(await artifact('subscription.txt'), 'base64').toString()).toBe(raw);
-    const names = raw.split('\n').map(line => decodeURIComponent(new URL(line).hash.slice(1)));
-    expect(names).toEqual(['本机 Local', 'Same', 'Same 2']);
-    const clash = YAML.parse(await artifact('clash.yaml'));
+    const artifact = () => readFile(join(paths.dataDir, 'clash.yaml'), 'utf8');
+    const published = await artifact();
+    const names = ['本机 Local', 'Same', 'Same 2'];
+    const clash = YAML.parse(published);
     expect(clash.proxies.map((p: { name: string }) => p.name)).toEqual(names);
     expect(clash['proxy-groups'][0].proxies).toEqual(names);
     expect((await app.inject({ url, headers })).body).not.toContain('feed-secret');
     feed.mockResolvedValueOnce(first);
     await expect(core.updateSubscription()).rejects.toThrow('发布已阻止');
-    expect(await artifact('raw.txt')).toBe(raw);
+    expect(await artifact()).toBe(published);
     const beforeDisable = await core.preflightSubscription();
     expect((await app.inject({ method: 'PATCH', url: `${url}/${id}`, headers, payload: { enabled: false } })).json().data.source.status).toBe('disabled');
     expect((await core.updateSubscription({ snapshot: beforeDisable.snapshot! })).nodesCount).toBe(1);
-    expect(await artifact('raw.txt')).toBe(managed);
+    expect(YAML.parse(await artifact()).proxies).toMatchObject([{ name: '本机 Local', server: 'managed.example' }]);
     expect((await app.inject({ method: 'DELETE', url: `${url}/${id}`, headers })).json().data).toEqual({ id });
     expect((await app.inject({ method: 'DELETE', url: `${url}/${id}`, headers })).statusCode).toBe(404);
     expect((await app.inject({ url, headers })).json().data.sources).toEqual([]);
@@ -89,6 +87,7 @@ it('uses persistent cached sources in a scheduled job after restart and preserve
     const { core, paths } = open();
     const source = await core.externalSources.create({ name: 'feed', url });
     await core.updateSubscription();
+    const published = await readFile(join(paths.dataDir, 'clash.yaml'), 'utf8');
     await core.setConfigValues([{ path: 'subscription.enabled', value: true }, { path: 'subscription.cron', value: '* * * * *' }]);
     fetchContent.mockRejectedValue(new Error(url));
     const restarted = open();
@@ -106,6 +105,6 @@ it('uses persistent cached sources in a scheduled job after restart and preserve
     await restarted.core.externalSources.remove(source.id);
     await restarted.core.externalSources.create({ name: 'first read fails', url });
     await expect(restarted.core.updateSubscription({ force: true })).rejects.toThrow('没有找到有效的代理URL');
-    expect(await readFile(join(paths.dataDir, 'raw.txt'), 'utf8')).toBe(managed);
+    expect(await readFile(join(paths.dataDir, 'clash.yaml'), 'utf8')).toBe(published);
   } finally { scheduler?.close(); await rm(root, { recursive: true, force: true }); }
 });

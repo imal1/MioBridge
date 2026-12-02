@@ -9,7 +9,7 @@ import { formatLocalNodeConfiguration, type LocalNodeConfigurationService } from
 import { formatDashboardDaemonStatus, type DashboardDaemonAction } from './dashboard/commands.js';
 import type { DashboardDaemonStatus } from './dashboard/systemd.js';
 
-export const CLI_VERSION = process.env.MIOBRIDGE_BUILD_VERSION ?? '1.4.1';
+export const CLI_VERSION = process.env.MIOBRIDGE_BUILD_VERSION ?? '2.0.0';
 
 export interface CliCore {
   updateSubscription(): Promise<UpdateResult>;
@@ -128,7 +128,7 @@ Commands:
   upgrade         Upgrade this CLI to the latest verified release
   uninstall [--purge]
                   Remove this CLI; --purge also removes configuration and data
-  update [--json] Generate subscription artifacts
+  update [--json] Generate clash.yaml
   nodes list [--json] List server IDs, names, addresses and Agent versions
   dashboard restart Restart the dashboard service
   dashboard url    Print the dashboard address
@@ -163,7 +163,7 @@ Options:
   -h, --help      Show help
   -v, --version   Show version
 
-Exit codes: 0 = success, 1 = operation failed, 2 = invalid arguments, 3 = partial generation`;
+Exit codes: 0 = success, 1 = operation failed, 2 = invalid arguments`;
 
 export const chineseHelpText = `MioBridge ${CLI_VERSION}
 用法：miobridge <命令> [选项]
@@ -189,7 +189,7 @@ export const chineseHelpText = `MioBridge ${CLI_VERSION}
   auth rotate [--subscription]               轮换管理员或订阅令牌
   subscription url [--qr]                    显示订阅地址或终端二维码
   doctor                                    诊断服务、端口、依赖和网络
-  update [--json]                            生成订阅文件，输出警告
+  update [--json]                            生成 clash.yaml，输出警告
   status [--json]                            查看服务器、控制台和订阅状态
   config path|show|get <字段>|set <字段> <值> 查看或修改配置
   config validate [--file <文件>] [--json]    验证配置
@@ -200,7 +200,7 @@ export const chineseHelpText = `MioBridge ${CLI_VERSION}
   -h, --help                                帮助
   -v, --version                             版本
 
-退出码：0 成功；1 操作失败；2 参数错误；3 部分生成成功。`;
+退出码：0 成功；1 操作失败；2 参数错误。`;
 
 export function parseCommand(args: readonly string[]): ParsedCommand {
   if (args.length === 0 || args[0] === 'help' || args[0] === '-h' || args[0] === '--help') {
@@ -418,14 +418,12 @@ function formatBoolean(value: boolean): string {
 export function formatStatus(status: StatusInfo): string {
   const lines = [
     `MioBridge ${status.version}`,
-    `${localized('Subscription', '订阅文件')}: ${formatBoolean(status.subscriptionExists)}`,
-    `${localized('Raw sources', '原始来源')}: ${formatBoolean(status.rawExists)}`,
     `${localized('Clash config', 'Clash 配置')}: ${formatBoolean(status.clashExists)}`,
     `Mihomo: ${status.mihomoAvailable ? `available (${status.mihomoVersion ?? 'unknown'})` : 'unavailable'}`,
     `${localized('Nodes', '代理节点')}: ${status.nodesCount ?? 0}`,
     `${localized('Uptime', '运行时间')}: ${status.uptime}s`,
   ];
-  if (status.subscriptionLastUpdated) lines.push(`${localized('Last update', '上次更新')}: ${status.subscriptionLastUpdated}`);
+  if (status.clashLastUpdated) lines.push(`${localized('Last update', '上次更新')}: ${status.clashLastUpdated}`);
   return lines.join('\n');
 }
 
@@ -439,8 +437,6 @@ export function formatMetrics(metrics: MetricsSnapshot): string {
     `Sources: ${metrics.sources}`,
     `Proxies: ${metrics.proxies}`,
     `Mihomo: ${metrics.mihomoAvailable ? 'available' : 'unavailable'}`,
-    artifact('Raw', metrics.artifacts.raw),
-    artifact('Subscription', metrics.artifacts.subscription),
     artifact('Clash', metrics.artifacts.clash),
     ...(metrics.lastGeneration ? [
       `Last generation: ${metrics.lastGeneration.status} at ${metrics.lastGeneration.timestamp}${metrics.lastGeneration.durationMs === undefined ? '' : ` (${metrics.lastGeneration.durationMs}ms)`}`,
@@ -529,7 +525,7 @@ export async function runCli(args: readonly string[], dependencies: CliDependenc
         : await dependencies.nodeProxy.write(command.nodeId, current => command.clear ? undefined : mergeNodeProxyChanges(current, command.changes));
       dependencies.output.stdout(command.json
         ? JSON.stringify({ id: view.id, name: view.name, host: view.host, proxy: view.proxy ?? null })
-        : `${formatNodeProxy(view)}${changed ? '\nSaved. Run "miobridge update" to regenerate the subscription artifacts.' : ''}`);
+        : `${formatNodeProxy(view)}${changed ? '\nSaved. Run "miobridge update" to regenerate clash.yaml.' : ''}`);
       return 0;
     }
     if (command.kind === 'upgrade') {
@@ -559,7 +555,7 @@ export async function runCli(args: readonly string[], dependencies: CliDependenc
     if (command.kind === 'update') {
       const result = await core.updateSubscription();
       dependencies.output.stdout(command.json ? JSON.stringify(result) : `${result.message}\nNodes: ${result.nodesCount}\nClash generated: ${formatBoolean(result.clashGenerated)}\nBackup: ${result.backupCreated}${result.warnings?.length ? `\nWarnings:\n${result.warnings.join("\n")}` : ""}`);
-      return result.success && result.clashGenerated ? 0 : result.success ? 3 : 1;
+      return result.success && result.clashGenerated ? 0 : 1;
     }
     if (command.kind === 'status') {
       const status = await core.getStatus();

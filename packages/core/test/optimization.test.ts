@@ -2,7 +2,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AuthService, ArtifactService, FileStateStore, NodeRepository, PublicationBlockedError, buildClashSubscription, createRuntimePaths, nextScheduledRun, validateSchedule, ConfigService, YamlService } from '../src/index.js';
+import YAML from 'yaml';
+import { AuthService, ArtifactService, MihomoAdapter, FileStateStore, NodeRepository, PublicationBlockedError, buildClashSubscription, createRuntimePaths, nextScheduledRun, validateSchedule, ConfigService, YamlService } from '../src/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
 async function fixture() {
@@ -70,19 +71,21 @@ describe('optimization regressions', () => {
   });
   it('blocks shrinking publication, preserves exact old bytes and allows an explicit override', async () => {
     const { state, root } = await fixture(); let count = 4; let collected = 0;
+    const link = (i: number) => `trojan://password${i}@example.com:443#proxy${i}`;
     const service = new ArtifactService({ state, config: { staticDir: root, backupDir: join(root, 'backups'), logDir: join(root, 'logs'), clashFilename: 'clash.yaml' }, logger: { debug() {}, info() {}, warn() {}, error() {} },
       local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
-      remote: { collectRemoteNodeSources: async () => { collected++; return { sources: Array.from({ length: count }, (_, i) => ({ url: `trojan://password${i}@example.com:443#proxy${i}`, nodeId: 'r', kernel: 'xray' as const, location: 'Tokyo' })), errors: [] }; } },
-      clash: { checkHealth: async () => true, convertToClashByContent: async () => 'proxies: []' } });
-    await service.updateSubscription(); const before = await readFile(join(root, 'raw.txt'), 'utf8');
+      remote: { collectRemoteNodeSources: async () => { collected++; return { sources: Array.from({ length: count }, (_, i) => ({ url: link(i), nodeId: 'r', kernel: 'xray' as const, location: 'Tokyo' })), errors: [] }; } },
+      clash: { checkHealth: async () => true, convertToClashByContent: async content => YAML.stringify({ proxies: content.split('\n').map(MihomoAdapter.parseProxyUri) }) } });
+    await service.updateSubscription(); const before = await readFile(join(root, 'clash.yaml'), 'utf8');
+    await writeFile(join(root, 'raw.txt'), Array.from({ length: count }, (_, i) => link(i)).join('\n'));
     await state.del('artifact-state/sources.json'); // Upgrade from a release without source metadata.
     count = 1;
     await expect(service.updateSubscription()).rejects.toBeInstanceOf(PublicationBlockedError);
-    expect(await readFile(join(root, 'raw.txt'), 'utf8')).toBe(before);
+    expect(await readFile(join(root, 'clash.yaml'), 'utf8')).toBe(before);
     const preflight = await service.preflight(); const calls = collected;
     const result = await service.updateSubscription({ force: true, snapshot: preflight.snapshot! });
     expect(collected).toBe(calls); expect(result.diff?.removed).toHaveLength(3);
-    expect((await readFile(join(root, 'raw.txt'), 'utf8')).split('\n')).toHaveLength(1);
+    expect(YAML.parse(await readFile(join(root, 'clash.yaml'), 'utf8')).proxies).toHaveLength(1);
   });
 });
 

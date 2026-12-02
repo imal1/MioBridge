@@ -8,7 +8,7 @@ import type {
 } from '@miobridge/cli';
 import { ExternalSourceService } from '@miobridge/core';
 import { parse as parseYaml } from 'yaml';
-import type { HarnessState, FixtureSubscriptionJob } from './state.js';
+import { baselineArtifacts, subscriptionSteps, type HarnessState, type FixtureSubscriptionJob } from './state.js';
 
 const now = () => new Date().toISOString();
 
@@ -133,16 +133,10 @@ function validateConfig(state: HarnessState, source?: string) {
 }
 
 function status(state: HarnessState) {
-  const raw = state.artifacts.find(item => item.name === 'raw.txt')!;
-  const subscription = state.artifacts.find(item => item.name === 'subscription.txt')!;
   const clash = state.artifacts.find(item => item.name === 'clash.yaml')!;
   return {
-    subscriptionExists: subscription.exists,
     clashExists: clash.exists,
-    rawExists: raw.exists,
     mihomoAvailable: true,
-    subscriptionLastUpdated: subscription.updatedAt,
-    subscriptionSize: Buffer.byteLength(subscription.content),
     clashLastUpdated: clash.updatedAt,
     clashSize: Buffer.byteLength(clash.content),
     nodesCount: state.nodes.reduce((total, node) => total + (node.nodesCount ?? 0), 0),
@@ -172,7 +166,7 @@ export function createCorePort(state: HarnessState): DashboardCorePort {
 
   return {
     config: configFacade,
-    externalSources: new ExternalSourceService(store, async () => state.artifacts.find(item => item.name === 'raw.txt')?.content ?? ''),
+    externalSources: new ExternalSourceService(store, async () => 'trojan://fixture@upstream.example.invalid:443#upstream'),
     artifacts,
     state: store,
     getConfigPath: () => '/e2e/config/config.yaml',
@@ -224,9 +218,7 @@ export function createCorePort(state: HarnessState): DashboardCorePort {
         onlineNodes: state.nodes.filter(node => node.online).length,
         sources: 3, proxies: 4, mihomoAvailable: true,
         artifacts: {
-          raw: { exists: state.artifacts[0]?.exists ?? false, ageSeconds: 60, size: Buffer.byteLength(state.artifacts[0]?.content ?? '') },
-          subscription: { exists: state.artifacts[1]?.exists ?? false, ageSeconds: 60, size: Buffer.byteLength(state.artifacts[1]?.content ?? '') },
-          clash: { exists: state.artifacts[2]?.exists ?? false, ageSeconds: 60, size: Buffer.byteLength(state.artifacts[2]?.content ?? '') },
+          clash: { exists: state.artifacts[0]?.exists ?? false, ageSeconds: 60, size: Buffer.byteLength(state.artifacts[0]?.content ?? '') },
         },
         lastGeneration: { status: 'success' as const, timestamp: now(), durationMs: 250 },
       };
@@ -252,20 +244,10 @@ function scheduleSubscriptionStep(state: HarnessState, handler: () => void, dela
 }
 
 function scheduleSubscriptionCompletion(state: HarnessState, job: FixtureSubscriptionJob): void {
-  const steps: Array<Pick<FixtureSubscriptionJob, 'step' | 'progress' | 'message'>> = [
-    { step: 'collect', progress: 10, message: '采集本机与远端来源' },
-    { step: 'parse', progress: 25, message: '解析代理来源' },
-    { step: 'deduplicate', progress: 40, message: '去重并整理代理节点' },
-    { step: 'encode', progress: 55, message: '编码订阅内容' },
-    { step: 'convert', progress: 68, message: '生成 Clash 衍生产物' },
-    { step: 'validate', progress: 82, message: '验证每个订阅产物' },
-    { step: 'publish', progress: 92, message: '发布正式产物' },
-    { step: 'backup', progress: 97, message: '保存订阅备份并清理保留范围' },
-  ];
   const advance = (index: number): void => {
     const current = state.subscriptionJobs.get(job.id);
     if (!current || ['succeeded', 'partial', 'failed'].includes(current.status)) return;
-    const next = steps[index];
+    const next = subscriptionSteps[index];
     if (next) {
       Object.assign(current, next, { status: 'running', ...(index === 0 ? { startedAt: now() } : {}) });
       appendSubscriptionEvent(state, current);
@@ -273,13 +255,11 @@ function scheduleSubscriptionCompletion(state: HarnessState, job: FixtureSubscri
       return;
     }
     const failed = state.controls.subscriptionFailure === true;
-    const invalidArtifacts = state.artifacts.filter(artifact => !artifact.exists || !artifact.valid);
-    const status: FixtureSubscriptionJob['status'] = failed ? 'failed' : invalidArtifacts.length ? 'partial' : 'succeeded';
+    if (!failed) state.artifacts = baselineArtifacts();
     Object.assign(current, {
-      status, step: 'done', progress: 100,
-      message: failed ? 'fixture subscription failure' : status === 'partial' ? '订阅部分生成成功' : '订阅生成完成',
+      status: failed ? 'failed' : 'succeeded', step: 'done', progress: 100, clashGenerated: !failed,
+      message: failed ? 'fixture subscription failure' : '订阅生成完成',
       sourcesSucceeded: failed ? 0 : current.sourcesTotal, nodesGenerated: failed ? 0 : 4,
-      warnings: invalidArtifacts.map(artifact => `${artifact.name}: ${artifact.validationError ?? '无效'}`),
       errors: failed ? ['FIXTURE_FAILURE'] : [], finishedAt: now(),
       ...(!failed ? { backupId: `backup-${current.id}` } : {}),
     });

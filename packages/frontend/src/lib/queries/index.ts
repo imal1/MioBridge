@@ -107,7 +107,7 @@ export function useSubscriptionPreflight(options?: Extra<SubscriptionPreflight>)
 export function useArtifacts(options?: Extra<ArtifactState[]>) {
   return useQuery({
     queryKey: queryKeys.artifacts,
-    queryFn: async () => unwrap(await apiService.getArtifacts()).artifacts,
+    queryFn: async () => unwrap(await apiService.getArtifacts()).artifacts.filter(item => item.name === 'clash.yaml'),
     ...options,
   })
 }

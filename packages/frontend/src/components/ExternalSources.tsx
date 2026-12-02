@@ -54,8 +54,8 @@ function GenerationPanel({ busy }: { busy: boolean }) {
 
   return <section className="space-y-3 border-t border-border pt-5" aria-label="本站订阅产物">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h3 className="font-semibold">本站订阅产物</h3><p className="text-sm text-muted-foreground">来源变更在下次生成时生效。客户端订阅地址可在「订阅」页复制。</p></div>
-      <Button size="sm" variant="outline" disabled={busy || start.isPending || jobs.isPending || jobs.isError || !!running} onClick={generate}><RefreshCw />{running || start.isPending ? '生成中…' : '生成订阅'}</Button>
+      <div><h3 className="font-semibold">本站订阅产物</h3><p className="text-sm text-muted-foreground">更新时会刷新所有已启用的外部源，并与本站节点一起重新生成订阅。客户端订阅地址可在「订阅」页复制。</p></div>
+      <Button size="sm" variant="outline" disabled={busy || start.isPending || jobs.isPending || jobs.isError || !!running} onClick={generate}><RefreshCw />{running || start.isPending ? '更新中…' : '更新订阅'}</Button>
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {jobs.isError && <p role="alert" className="text-sm text-destructive">无法读取任务进度。<Button size="sm" variant="ghost" onClick={() => void jobs.refetch()}>重试</Button></p>}
@@ -63,7 +63,7 @@ function GenerationPanel({ busy }: { busy: boolean }) {
     {!!latest?.externalSources?.length && <details className="text-sm"><summary className="cursor-pointer">查看任务采集记录</summary>
       <ul className="mt-2 space-y-1">{latest.externalSources.map(source => <li key={source.id} className="break-words">{source.name} · {sourceStatus[source.status]} · {source.nodeCount} 个节点</li>)}</ul>
     </details>}
-    <QueryBoundary query={artifacts}>{items => <ul className="grid gap-2 sm:grid-cols-3">{items.map(item => <li key={item.name} className="rounded-xl bg-muted px-3 py-2 text-sm">
+    <QueryBoundary query={artifacts}>{items => <ul className="grid gap-2">{items.map(item => <li key={item.name} className="rounded-xl bg-muted px-3 py-2 text-sm">
       <strong>{item.name}</strong><p className="text-xs text-muted-foreground">{item.exists ? `${item.valid ? '已发布' : '验证失败'} · ${item.size} B` : '尚未生成'}</p>
       {item.updatedAt && <time className="text-xs text-muted-foreground" dateTime={item.updatedAt}>{formatTime(item.updatedAt)}</time>}
     </li>)}</ul>}</QueryBoundary>
@@ -119,9 +119,10 @@ export default function ExternalSources() {
 
   return <section aria-label="外部订阅源" className="min-w-0 space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-bold">外部订阅源</h1><p className="text-sm text-muted-foreground">从上游订阅收集节点，与本站节点一起生成订阅。</p></div>
+      <div><h1 className="text-2xl font-bold">外部订阅源</h1><p className="text-sm text-muted-foreground">上游支持节点链接、Base64 订阅和 Clash YAML。收集到的节点与本站节点一起发布到 clash.yaml。</p></div>
       <Button ref={addButton} size="sm" disabled={busy} onClick={event => open({ kind: 'create' }, event.currentTarget)}><Plus />添加外部源</Button>
     </header>
+    <GenerationPanel busy={busy} />
     {!editor && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <QueryBoundary query={sources} isEmpty={items => !items.length} empty={<p className="rounded-xl bg-muted p-5 text-sm">暂无外部订阅源。点击「添加外部源」接入第一个上游订阅。</p>}>
       {items => <ul className="grid gap-3 lg:grid-cols-2">{items.map(source => <li key={source.id} className="min-w-0"><Card><CardContent className="space-y-3 p-4">
@@ -145,7 +146,6 @@ export default function ExternalSources() {
         </div>
       </CardContent></Card></li>)}</ul>}
     </QueryBoundary>
-    <GenerationPanel busy={busy} />
     <Dialog open={!!editor} onOpenChange={shown => { if (!shown && !busy) open(null) }}>
       {editor && <DialogContent className="sm:max-w-md" onCloseAutoFocus={event => {
         event.preventDefault()

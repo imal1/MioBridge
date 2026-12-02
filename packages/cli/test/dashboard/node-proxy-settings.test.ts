@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { createNodeCore, type NodeCoreComposition } from '../../src/index.js';
 import { createNodeDashboardDependencies } from '../../src/dashboard/server/nodeDependencies.js';
 
@@ -29,11 +30,6 @@ function compose(baseDir: string) {
         };
       },
     },
-    mihomo: {
-      checkHealth: async () => true,
-      getVersion: async () => ({ version: 'test' }),
-      convertToClashByContent: async content => `proxies:\n${content}\n`,
-    },
   });
   return { composition, operations: createNodeDashboardDependencies(composition).operations };
 }
@@ -44,10 +40,15 @@ describe('node subscription endpoint settings (issue #48)', () => {
     roots.push(baseDir);
     const first = compose(baseDir);
     await first.composition.repository.configureLocalNode(true);
-    const raw = async () => readFile(join(first.composition.core.config.getConfig().staticDir, 'raw.txt'), 'utf8');
+    await writeFile(first.composition.paths.templateFile, 'proxy-groups: [{name: Select, type: select, proxies: [__MIOBRIDGE_NODES__]}]\nrules: ["MATCH,DIRECT"]\n');
+    const proxies = async () => parse(await readFile(join(first.composition.paths.dataDir, 'clash.yaml'), 'utf8')).proxies;
+    const original = [
+      { name: '本机 233boy-trojan-203.0.113.7', server: '203.0.113.7', port: 8443, 'skip-cert-verify': true },
+      { name: '本机 233boy-hysteria2-203.0.113.7', server: '203.0.113.7', port: 8444, 'skip-cert-verify': true },
+    ];
 
     await first.composition.core.updateSubscription();
-    expect(await raw()).toBe(`${TROJAN}\n${HYSTERIA2}`);
+    expect(await proxies()).toMatchObject(original);
 
     const saved = await first.operations.updateNode('local', {
       proxy: { server: 'ht.example.com', sni: 'ht.example.com', certVerify: 'strict', displayName: 'HT' },
@@ -58,21 +59,17 @@ describe('node subscription endpoint settings (issue #48)', () => {
     });
 
     const expected = [
-      'trojan://secret@ht.example.com:8443?type=tcp&security=tls&sni=ht.example.com#HT%20Trojan',
-      'hysteria2://secret@ht.example.com:8444?alpn=h3&sni=ht.example.com#HT%20Hysteria2',
-    ].join('\n');
+      { name: 'HT Trojan', server: 'ht.example.com', port: 8443, sni: 'ht.example.com', 'skip-cert-verify': false },
+      { name: 'HT Hysteria2', server: 'ht.example.com', port: 8444, sni: 'ht.example.com', 'skip-cert-verify': false },
+    ];
     await first.composition.core.updateSubscription();
-    expect(await raw()).toBe(expected);
-    // 再次更新订阅不得恢复 IP 与 insecure。
+    expect(await proxies()).toMatchObject(expected);
     await first.composition.core.updateSubscription();
-    expect(await raw()).toBe(expected);
+    expect(await proxies()).toMatchObject(expected);
 
-    // 新的 composition = dashboard 重启后的进程。
     const restarted = compose(baseDir);
     await restarted.composition.core.updateSubscription();
-    expect(await raw()).toBe(expected);
-    const clash = await readFile(join(restarted.composition.core.config.getConfig().staticDir, 'clash.yaml'), 'utf8');
-    expect(decodeURIComponent(clash)).toContain('#HT Trojan');
+    expect(await proxies()).toMatchObject(expected);
     const status = await restarted.operations.getClusterStatus();
     expect((status.data as { nodes: unknown[] }).nodes[0]).toMatchObject({ host: '127.0.0.1', proxy: { server: 'ht.example.com', displayName: 'HT' } });
 
@@ -81,10 +78,10 @@ describe('node subscription endpoint settings (issue #48)', () => {
     expect((await restarted.composition.repository.list())[0]).toMatchObject({ name: '主控机', proxy: { certVerify: 'strict' } });
     await restarted.operations.updateNode('local', { proxy: { server: 'ht.example.com', certVerify: 'insecure', displayName: 'HT-2', protocols: ['hy2'] } });
     await restarted.composition.core.updateSubscription();
-    expect(await raw()).toBe([
-      'trojan://secret@203.0.113.7:8443?type=tcp&security=tls&allowInsecure=1&insecure=1#HT-2%20Trojan',
-      'hysteria2://secret@ht.example.com:8444?alpn=h3&insecure=1#HT-2%20Hysteria2',
-    ].join('\n'));
+    expect(await proxies()).toMatchObject([
+      { ...original[0], name: 'HT-2 Trojan' },
+      { ...original[1], name: 'HT-2 Hysteria2', server: 'ht.example.com' },
+    ]);
 
     await expect(restarted.operations.updateNode('local', { proxy: { server: 'bad host' } })).rejects.toThrow('连接域名');
     await expect(restarted.operations.updateNode('local', { proxy: { certVerify: 'auto' } })).rejects.toThrow('证书校验策略');
@@ -92,6 +89,6 @@ describe('node subscription endpoint settings (issue #48)', () => {
     const cleared = await restarted.operations.updateNode('local', { proxy: null });
     expect(cleared.data).not.toHaveProperty('proxy');
     await restarted.composition.core.updateSubscription();
-    expect(await raw()).toBe(`${TROJAN}\n${HYSTERIA2}`);
+    expect(await proxies()).toMatchObject(original);
   });
 });

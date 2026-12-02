@@ -117,6 +117,9 @@ describe('canonical dashboard application routes', () => {
     const document = JSON.parse(openapi.body);
     expect(document.openapi).toBe('3.1.0');
     expect(document.paths['/api/deployments'].post.summary).toContain('部署任务');
+    expect(document.paths['/clash.yaml'].get).toBeDefined();
+    expect(document.paths['/api/file/clash'].get).toBeDefined();
+    expect(openapi.body).not.toMatch(/raw\.txt|subscription\.txt|\/api\/file\/(?:raw|subscription)/);
     expect(document.success).toBeUndefined();
   });
 });

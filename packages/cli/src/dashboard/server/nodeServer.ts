@@ -131,8 +131,8 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
     let activeLogins = 0;
     app.addHook('preHandler', async (req, reply) => {
       const url = new URL(req.url, 'http://localhost');
-      const path = url.pathname;
-      if (!path.startsWith('/api/') && !['/clash.yaml', '/subscription.txt', '/raw.txt'].includes(path)) return;
+      const path = '/' + url.pathname.split('/').filter(Boolean).join('/');
+      if (!path.startsWith('/api/') && path !== '/clash.yaml') return;
       // Same-host Nginx overwrites X-Forwarded-Proto and X-Real-IP on the loopback hop.
       const peer = req.raw.socket.remoteAddress;
       const localProxy = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
@@ -178,7 +178,7 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
         await auth.logout(cookie);
         return reply.header('Set-Cookie', `miobridge_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
       }
-      if (['/clash.yaml', '/subscription.txt', '/raw.txt'].includes(path)) {
+      if (path === '/clash.yaml') {
         reply.header('Cache-Control', 'private, no-store');
         if (!await auth.subscriptionAuthorized(url.searchParams.get('token') ?? '')) return reply.code(401).send('Unauthorized');
       }

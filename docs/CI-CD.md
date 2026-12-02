@@ -10,8 +10,9 @@ Keep this document short; workflow files are the source of truth.
   dashboard provider; and checks the browser bundle boundary.
 - `cli-systemd-e2e.yml`: PR and manual Linux gate. It starts a disposable
   systemd host, enables linger for a disposable user, runs compiled CLI
-  dashboard start/stop/status across separate shells, verifies all compatibility
-  URLs, provider-failure journal guidance, and headless status after provider
+  dashboard start/stop/status across separate shells, checks token protection on
+  `/clash.yaml`, 404 responses for retired text subscriptions with leftover files,
+  provider-failure journal guidance, and headless status after provider
   removal. It never tests or creates a root system service.
 - `release.yml`: tags package both Linux architectures, run CLI contracts and a
   real user-systemd install, then upload CLI archives, Agent binaries, the POSIX

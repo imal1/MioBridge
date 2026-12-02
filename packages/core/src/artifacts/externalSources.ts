@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ClashProxy } from '../kernels/mihomoAdapter.js';
 import type { StateStore } from '../state/stateStore.js';
 import { fetchExternalSubscription, SubscriptionReadError, validateExternalUrl } from './externalFetch.js';
 import { parseExternalSubscription } from './externalParser.js';
@@ -11,13 +12,13 @@ export interface ExternalSource {
   nodeCount: number; usedCache: boolean; error: string | null;
   skippedCount: number; skipReasons: { reason: string; count: number }[];
 }
-interface StoredSource extends ExternalSource { url: string; revision: string; legacyRevision?: string; acceptedUrls: string[] }
-export interface ExternalRead { id: string; revision: string; attemptedAt: string; freshUrls?: string[] }
+interface StoredSource extends ExternalSource { url: string; revision: string; legacyRevision?: string; acceptedUrls: string[]; acceptedClashProxies?: ClashProxy[] }
+export interface ExternalRead { id: string; revision: string; attemptedAt: string; freshUrls?: string[]; freshClashProxies?: ClashProxy[] }
 const storageKey = 'external-subscriptions/sources.json';
-function summary({ url, revision, legacyRevision, acceptedUrls, ...source }: StoredSource): ExternalSource { return source; }
+function summary({ url, revision, legacyRevision, acceptedUrls, acceptedClashProxies, ...source }: StoredSource): ExternalSource { return source; }
 function emptyState(enabled: boolean) {
   return { status: enabled ? 'pending' as const : 'disabled' as const, lastAttemptAt: null, lastSuccessAt: null,
-    nodeCount: 0, usedCache: false, error: null, skippedCount: 0, skipReasons: [], acceptedUrls: [], revision: randomUUID() };
+    nodeCount: 0, usedCache: false, error: null, skippedCount: 0, skipReasons: [], acceptedUrls: [], acceptedClashProxies: [], revision: randomUUID() };
 }
 function sourceConfig(input: Record<string, unknown>, previous?: StoredSource) {
   const { name = previous?.name, url = previous?.url, enabled = previous?.enabled ?? true } = input;
@@ -90,6 +91,7 @@ export class ExternalSourceService {
         if (!read.freshUrls) continue;
         const source = active.get(`external:${read.revision}`)!;
         source.acceptedUrls = read.freshUrls;
+        source.acceptedClashProxies = read.freshClashProxies ?? [];
         source.lastSuccessAt = read.attemptedAt;
       }
       if (reads.some(read => read.freshUrls)) await this.state.set(storageKey, JSON.stringify(configured));
@@ -102,28 +104,32 @@ export class ExternalSourceService {
 
   async collect() {
     const configured = await this.read();
-    const attempts = new Map<string, { read: ExternalRead; source: ExternalSource; urls: string[] }>();
+    const attempts = new Map<string, { read: ExternalRead; source: ExternalSource; urls: string[]; clashProxies: ClashProxy[] }>();
     for (const source of configured.filter(s => s.enabled)) {
       const lastAttemptAt = this.now().toISOString();
       let urls: string[] = [];
+      let clashProxies: ClashProxy[] = [];
       let skipReasons: ExternalSource['skipReasons'] = [];
       let error: string | null = null;
       try {
         const parsed = parseExternalSubscription(await this.fetchContent(source.url));
         urls = parsed.urls;
+        clashProxies = parsed.clashProxies;
         skipReasons = parsed.skipReasons;
-        if (!urls.length) error = skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点';
+        if (!urls.length && !clashProxies.length) error = skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点';
       } catch (cause) { error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败'; }
       await this.mutate(sources => {
         const current = sources.find(s => s.revision === source.revision);
         if (!current) return;
-        const candidates = error ? current.acceptedUrls : urls;
+        const candidateUrls = error ? current.acceptedUrls : urls;
+        const candidateProxies = error ? current.acceptedClashProxies ?? [] : clashProxies;
+        const nodeCount = candidateUrls.length + candidateProxies.length;
         const attempt: ExternalSource = { ...summary(current), lastAttemptAt, error, skipReasons, skippedCount: skipReasons.reduce((n, item) => n + item.count, 0),
-          nodeCount: candidates.length, usedCache: Boolean(error && candidates.length),
-          status: !error ? 'success' : candidates.length ? 'cached' : 'failed' };
+          nodeCount, usedCache: Boolean(error && nodeCount),
+          status: !error ? 'success' : nodeCount ? 'cached' : 'failed' };
         if (!current.lastAttemptAt || current.lastAttemptAt <= lastAttemptAt) Object.assign(current, attempt);
-        attempts.set(current.revision, { urls: candidates, source: attempt,
-          read: { id: current.id, revision: current.revision, attemptedAt: lastAttemptAt, ...(!error ? { freshUrls: urls } : {}) } });
+        attempts.set(current.revision, { urls: candidateUrls, clashProxies: candidateProxies, source: attempt,
+          read: { id: current.id, revision: current.revision, attemptedAt: lastAttemptAt, ...(!error ? { freshUrls: urls, freshClashProxies: clashProxies } : {}) } });
       });
     }
     const current = await this.read();
@@ -137,8 +143,9 @@ export class ExternalSourceService {
       if (!attempt) return summary(item);
       const s = attempt.source;
       reads.push(attempt.read);
-      const nodeId = `external:${item.revision}`;
-      for (const url of attempt.urls) sources.push({ url, nodeId, externalSourceId: s.id, location: '', kernel: 'external' });
+      const owner = { nodeId: `external:${item.revision}`, externalSourceId: s.id, location: '', kernel: 'external' } as const;
+      for (const url of attempt.urls) sources.push({ ...owner, url });
+      for (const clashProxy of attempt.clashProxies) sources.push({ ...owner, url: '', clashProxy });
       if (s.error) errors.push(`来源 ${s.name}：${s.error}${s.usedCache ? '，已使用缓存' : ''}`);
       if (s.skippedCount) errors.push(`来源 ${s.name} 已跳过 ${s.skippedCount} 项：${s.skipReasons.map(x => `${x.reason} (${x.count})`).join('、')}`);
       return s;

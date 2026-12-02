@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 // Imported from source rather than the built package so coverage attributes to
 // packages/cli/src, matching how the CLI's own unit tests import it.
+import { DASHBOARD_RESERVED_PATHS } from '../../../cli/src/dashboard/provider.js';
 import { createDashboardApp } from '../../../cli/src/dashboard/server/nodeServer.js';
 import type { DashboardRouteRegistry } from '../../../cli/src/dashboard/server/http.js';
 import type {
@@ -38,10 +39,10 @@ function stubDependencies(): DashboardServerDependencies {
   return {
     core: {
       getStatus: async () => ({
-        subscriptionExists: true, clashExists: true, rawExists: true, mihomoAvailable: true,
+        clashExists: true, mihomoAvailable: true,
         uptime: 1, version: '0.0.0-test', nodesCount: 0,
       }),
-      updateSubscription: async () => ({ success: true, nodesCount: 0, errors: [] }),
+      updateSubscription: async () => ({ success: true, clashGenerated: true, nodesCount: 0, errors: [] }),
       preflightSubscription: async () => ({ ok: true, issues: [] }),
       artifacts: { getFileContent: async () => 'artifact-body' },
       externalSources: {
@@ -67,7 +68,7 @@ function stubDependencies(): DashboardServerDependencies {
       getMetricsSnapshot: async () => ({
         timestamp: NOW(), version: '0.0.0-test', uptime: 1,
         enabledNodes: 0, onlineNodes: 0, sources: 0, proxies: 0, mihomoAvailable: true,
-        artifacts: { raw: { exists: false }, subscription: { exists: false }, clash: { exists: false } },
+        artifacts: { clash: { exists: true } },
       }),
     } as unknown as DashboardServerDependencies['core'],
     operations: successPort(),
@@ -78,8 +79,6 @@ function stubDependencies(): DashboardServerDependencies {
   };
 }
 
-export const RESERVED_PATHS = ['/api', '/health', '/subscription.txt', '/clash.yaml', '/raw.txt'] as const;
-
 export interface RegisteredRoute { readonly method: string; readonly path: string }
 
 /**
@@ -88,7 +87,7 @@ export interface RegisteredRoute { readonly method: string; readonly path: strin
  * full table — which is how the suite checks the hand-maintained OpenAPI
  * document in the *other* direction: registered but undocumented.
  */
-export function createTestApp(): {
+export function createTestApp(core?: DashboardServerDependencies['core'], root = join(tmpdir(), 'miobridge-integration-no-static')): {
   app: ReturnType<typeof createDashboardApp>;
   registered: readonly RegisteredRoute[];
 } {
@@ -101,12 +100,10 @@ export function createTestApp(): {
         registered.push({ method: route.method, path: route.path });
       }
     },
-    // A missing root makes serveStatic fall through to 404 without touching disk
-    // contents, keeping the suite independent of any frontend build.
-    root: join(tmpdir(), 'miobridge-integration-no-static'),
-    reservedPaths: [...RESERVED_PATHS],
+    root,
+    reservedPaths: [...DASHBOARD_RESERVED_PATHS],
     fallbackToIndex: false,
-    dependencies: stubDependencies(),
+    dependencies: { ...stubDependencies(), ...(core ? { core } : {}) },
     logger: false,
   });
   return { app, registered };

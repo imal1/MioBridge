@@ -60,7 +60,7 @@ miobridge upgrade
    proxy_set_header X-Real-IP $remote_addr;
    ```
 
-3. Run `miobridge upgrade`. For a token-only installation, run `miobridge auth init` on the server. Existing Bearer clients and subscription links continue to work. While Basic Auth is still active, pass its prompt, sign in with the MioBridge account and confirm `/api/status` returns 200 in that browser. An anonymous request directly to `http://127.0.0.1:3000/api/status` must return 401. If the old site serves a temporary page, point it at the Dashboard under the existing Basic Auth before checking login. Test and reload the site configuration after any change.
+3. Run `miobridge upgrade`. For a token-only installation, run `miobridge auth init` on the server. Existing Bearer clients and `/clash.yaml` links continue to work. For clients using the retired text subscriptions, import the URL printed by `miobridge subscription url`. While Basic Auth is still active, pass its prompt, sign in with the MioBridge account and confirm `/api/status` returns 200 in that browser. An anonymous request directly to `http://127.0.0.1:3000/api/status` must return 401. If the old site serves a temporary page, point it at the Dashboard under the existing Basic Auth before checking login. Test and reload the site configuration after any change.
 4. Remove `auth_basic` and `auth_basic_user_file` from the Dashboard location. If it inherits Basic Auth, use `auth_basic off;` there. Keep TLS, proxy headers and other sites' access rules. Run `nginx -t` and reload the site's Nginx instance only if the test succeeds.
 5. In a fresh private window, the HTTPS address must open the MioBridge username/password form. A fresh client must receive 200 for `/` and a JSON 401 for `/api/status`, both without `WWW-Authenticate`. Sign in again and check `/api/status` for 200. To roll back, restore the saved site configuration, test and reload the same instance, then verify the anonymous HTTPS request to `/` gets 401 with `WWW-Authenticate: Basic` again.
 
@@ -159,9 +159,9 @@ Release archives already include the dashboard installed by `install.sh` and
 updated by `miobridge upgrade`.
 
 Provider layout is versioned by `provider.json`. The static provider declares
-its artifact root and SPA fallback, and reserves `/api` plus the compatibility
-paths `/health`, `/subscription.txt`, `/clash.yaml`, and `/raw.txt`. Replacing the
-static artifact does not change CLI commands or runtime data ownership.
+its artifact root and SPA fallback. The CLI handles `/api`, `/health`, and the
+`/clash.yaml` subscription. The retired `/subscription.txt` and `/raw.txt` paths
+return 404 even if files from a previous release are still on disk.
 
 For persistent Linux service mode:
 

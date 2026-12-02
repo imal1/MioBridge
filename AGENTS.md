@@ -23,10 +23,10 @@ dashboard, and `packages/core/` owns framework-independent behavior.
   of cwd. Config is `~/.config/miobridge/config.yaml`.
 - External binaries are `mihomo` and optionally `sing-box`; prefer
   `~/.config/miobridge/bin/`, then repo `bin/`, then PATH.
-- Public compatibility URLs are `/subscription.txt`, `/clash.yaml`, `/raw.txt`,
-  and `/health`.
-- Main node generates `raw.txt`, `subscription.txt`, and `clash.yaml`. Child nodes
-  only run the Agent/kernel and expose source URLs.
+- The main node publishes one subscription at `/clash.yaml`. Keep `/health` public
+  and return 404 for retired `/raw.txt` and `/subscription.txt` paths on upgrades.
+- External sources accept plain node links, Base64 subscriptions, and Clash YAML.
+  Child nodes only run the Agent/kernel and expose source URLs.
 - Normal remote Agent checks use public `http://<host>:<agentPort>` plus HMAC.
   SSH is for deployment/diagnosis only.
 

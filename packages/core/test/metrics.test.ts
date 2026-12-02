@@ -5,10 +5,9 @@ const now = new Date('2026-07-24T00:00:10.000Z');
 
 function status(overrides: Partial<StatusInfo> = {}): StatusInfo {
   return {
-    subscriptionExists: true, clashExists: true, rawExists: true, mihomoAvailable: true,
+    clashExists: true, mihomoAvailable: true,
     uptime: 42, version: '1.2.3', nodesCount: 7,
-    rawLastUpdated: '2026-07-24T00:00:00.000Z', rawSize: 100,
-    subscriptionSize: 200, clashSize: 300, ...overrides,
+    clashLastUpdated: '2026-07-24T00:00:00.000Z', clashSize: 300, ...overrides,
   };
 }
 
@@ -24,7 +23,7 @@ describe('MetricsService', () => {
       timestamp: now.toISOString(), version: '1.2.3', uptime: 42, proxies: 7,
       enabledNodes: 3, onlineNodes: 2, sources: 5, mihomoAvailable: true,
     });
-    expect(snapshot.artifacts.raw).toEqual({ exists: true, ageSeconds: 10, size: 100 });
+    expect(snapshot.artifacts).toEqual({ clash: { exists: true, ageSeconds: 10, size: 300 } });
     expect(snapshot.lastGeneration).toBeUndefined();
   });
 
@@ -35,8 +34,8 @@ describe('MetricsService', () => {
   });
 
   it('omits age and size when the status lacks them', async () => {
-    const service = new MetricsService(async () => status({ rawLastUpdated: undefined, rawSize: undefined, rawExists: false }), store(null), undefined, () => now);
-    expect((await service.snapshot()).artifacts.raw).toEqual({ exists: false });
+    const service = new MetricsService(async () => status({ clashLastUpdated: undefined, clashSize: undefined, clashExists: false }), store(null), undefined, () => now);
+    expect((await service.snapshot()).artifacts.clash).toEqual({ exists: false });
   });
 
   it('parses a valid generation record and ignores malformed ones', async () => {

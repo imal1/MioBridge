@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { isCurrentDefaultTemplate, isPreviousDefaultTemplate } from './templateVersions.js';
 import { join } from 'node:path';
 import type { RuntimePaths } from '../runtime/runtimePaths.js';
 import type {
@@ -19,7 +20,18 @@ export class ConfigService {
   ) {}
 
   getFullConfig(): FullConfig { return this.yaml.getFullConfig(); }
-  getTemplatePath(): string { const user = join(this.paths.baseDir, 'template.user.yaml'); return existsSync(user) ? user : this.paths.templateFile; }
+  getTemplatePath(): string {
+    const user = join(this.paths.baseDir, 'template.user.yaml');
+    if (existsSync(user)) return user;
+    const path = this.paths.templateFile;
+    const staged = `${path}.new`;
+    if (existsSync(staged)) {
+      try {
+        if (isPreviousDefaultTemplate(readFileSync(path, 'utf8')) && isCurrentDefaultTemplate(readFileSync(staged, 'utf8'))) return staged;
+      } catch { /* An unreadable file cannot be identified as an official template. */ }
+    }
+    return path;
+  }
   getSource(): string { return this.yaml.getConfigSource(); }
   getConfigPath(): string { return this.yaml.getConfigPath(); }
   getAppVersion(): string { return this.getFullConfig().app?.version ?? this.version; }

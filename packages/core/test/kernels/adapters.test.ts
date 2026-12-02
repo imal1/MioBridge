@@ -128,6 +128,45 @@ describe('kernel adapters', () => {
     expect(fs.files.has(tempConfig)).toBe(false);
   });
 
+  it('renders native objects through both adapter entry points and reuses a prepared template', async () => {
+    const paths = createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: '/state', PATH: '' } });
+    const fs = new MemoryFs();
+    seedMihomoTemplate(fs, paths.templateFile);
+    const process = new FakeProcess('/bin/mihomo');
+    const adapter = new MihomoAdapter({ paths, process, fs, logger, runtimeDir: '/runtime' });
+    const prepared = await adapter.prepareTemplate();
+    const proxy = { name: 'tunnel', type: 'wireguard', peers: [{ 'allowed-ips': ['::/0'], endpoint: 'edge.example:51820' }] };
+    const second = { name: 'tunnel', type: 'direct' };
+    const nodes = [proxy, second];
+    const direct = await adapter.convertToClashByProxies(nodes);
+    fs.files.delete(paths.templateFile);
+    const fromTemplate = await prepared.convertToClashByProxies(nodes);
+    for (const output of [direct, fromTemplate]) {
+      const config = YAML.parse(output);
+      expect(config.proxies).toEqual([proxy, { ...second, name: 'tunnel 2' }]);
+      expect(config['proxy-groups'].some((group: { proxies: string[] }) => group.proxies.includes('tunnel 2'))).toBe(true);
+    }
+    expect(second.name).toBe('tunnel');
+    const next = YAML.parse(await prepared.convertToClashByProxies([{ name: 'next', type: 'direct' }]));
+    expect(JSON.stringify(next['proxy-groups'])).not.toContain('tunnel');
+    expect(process.calls.filter(call => call.args.includes('-t'))).toHaveLength(3);
+    await expect(prepared.convertToClashByProxies([])).rejects.toThrow('未找到有效的代理节点');
+  });
+
+  it('protects referenced names when called directly with duplicates', async () => {
+    const paths = createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: '/state', PATH: '' } });
+    const fs = new MemoryFs();
+    seedMihomoTemplate(fs, paths.templateFile);
+    const adapter = new MihomoAdapter({ paths, fs, process: new FakeProcess(), logger, runtimeDir: '/runtime' });
+    const first = { name: 'Hop', type: 'socks5', server: 'one.example', port: 1080 };
+    const second = { ...first, server: 'two.example' };
+    const target = { ...first, name: 'Hop 2', server: 'target.example' };
+    const via = { ...first, name: 'Exit', 'dialer-proxy': 'Hop 2' };
+    const output = YAML.parse(await adapter.convertToClashByProxies([first, second, target, via]));
+    expect(output.proxies).toEqual([first, { ...second, name: 'Hop 3' }, target, via]);
+    await expect(adapter.convertToClashByProxies([first, second, { ...via, 'dialer-proxy': 'Hop' }])).rejects.toThrow('重名');
+  });
+
   it('reads user-maintained YAML rules and preserves template comments in the generated artifact', async () => {
     const paths = createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: '/state', PATH: '' }, applicationRoot: '/app' });
     const fs = new MemoryFs();
@@ -220,7 +259,7 @@ describe('kernel adapters', () => {
       },
     });
     expect(output['proxy-groups'].map((group: any) => group.name)).toEqual([
-      '🚀 节点选择', '🤖 AI 服务', '♻️ 自动选择', '🔯 故障转移', '🔮 负载均衡', '🎯 全球直连', '🐟 漏网之鱼',
+      '🚀 节点选择', '🤖 AI 服务', '🔎 Google / Gemini', '♻️ 自动选择', '🔯 故障转移', '🔮 负载均衡', '🎯 全球直连', '🐟 漏网之鱼',
     ]);
     expect(output['proxy-groups'][0].proxies).toEqual(expect.arrayContaining(['hy2', 'trojan']));
     expect(output.rules).toContain('GEOSITE,category-ai-!cn,🤖 AI 服务');
@@ -228,17 +267,40 @@ describe('kernel adapters', () => {
       'DOMAIN-SUFFIX,anthropic.com,🤖 AI 服务',
       'DOMAIN-SUFFIX,claude.ai,🤖 AI 服务',
       'DOMAIN-SUFFIX,chatgpt.com,🤖 AI 服务',
-      'DOMAIN-SUFFIX,gemini.google.com,🤖 AI 服务',
-      'DOMAIN,appsgenaiserver-pa.googleapis.com,🤖 AI 服务',
-      'DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com,🤖 AI 服务',
-      'DOMAIN,cloudcode-pa.googleapis.com,🤖 AI 服务',
-      'DOMAIN,aiplatform.googleapis.com,🤖 AI 服务',
-      'DOMAIN,notebooklm-pa.googleapis.com,🤖 AI 服务',
-      'DOMAIN,antigravity-pa.googleapis.com,🤖 AI 服务',
-      'DOMAIN-SUFFIX,antigravity-unleash.goog,🤖 AI 服务',
+      'DOMAIN-SUFFIX,gemini.google.com,🔎 Google / Gemini',
+      'DOMAIN,appsgenaiserver-pa.googleapis.com,🔎 Google / Gemini',
+      'DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com,🔎 Google / Gemini',
+      'DOMAIN,cloudcode-pa.googleapis.com,🔎 Google / Gemini',
+      'DOMAIN,aiplatform.googleapis.com,🔎 Google / Gemini',
+      'DOMAIN,notebooklm-pa.googleapis.com,🔎 Google / Gemini',
+      'DOMAIN,antigravity-pa.googleapis.com,🔎 Google / Gemini',
+      'DOMAIN-SUFFIX,antigravity-unleash.goog,🔎 Google / Gemini',
+      'GEOSITE,google,🔎 Google / Gemini',
       'GEOSITE,private,DIRECT',
       'GEOSITE,cn,DIRECT',
     ]));
+    expect(output['proxy-groups'].find((group: { name: string }) => group.name === '🔎 Google / Gemini')).toMatchObject({
+      type: 'select', proxies: ['♻️ 自动选择', '🔯 故障转移', '🚀 节点选择', 'hy2', 'trojan'],
+    });
+    expect(output.rules).not.toContain('AND,((GEOSITE,google),(GEOSITE,category-ai-!cn)),🔎 Google / Gemini');
+    const orderedRules = [
+      'DOMAIN-SUFFIX,local,DIRECT',
+      'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve',
+      'IP-CIDR6,fe80::/10,DIRECT,no-resolve',
+      'GEOSITE,category-ads-all,REJECT',
+      'GEOSITE,private,DIRECT',
+      'DOMAIN-SUFFIX,gemini.google.com,🔎 Google / Gemini',
+      'GEOSITE,google,🔎 Google / Gemini',
+      'GEOSITE,category-ai-!cn,🤖 AI 服务',
+      'GEOSITE,microsoft@cn,DIRECT',
+      'GEOSITE,apple-cn,DIRECT',
+      'GEOSITE,steam@cn,DIRECT',
+      'GEOSITE,category-games@cn,DIRECT',
+      'GEOSITE,cn,DIRECT',
+      'GEOIP,CN,DIRECT,no-resolve',
+      'MATCH,🐟 漏网之鱼',
+    ];
+    expect(output.rules.filter((rule: string) => orderedRules.includes(rule))).toEqual(orderedRules);
     expect(output.rules.indexOf('DOMAIN-SUFFIX,claude.ai,🤖 AI 服务'))
       .toBeLessThan(output.rules.indexOf('GEOSITE,cn,DIRECT'));
     expect(output.rules.indexOf('GEOSITE,cn,DIRECT'))

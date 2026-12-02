@@ -1,3 +1,11 @@
+## 外部源大量跳过 VLESS 与 Hysteria2
+
+Clash 导入兼容 VLESS 导出器附加的默认 `alterId: 0`、`cipher: auto`。URI 导入兼容 TCP Reality 链接的重复 SNI 字段和默认路径。Hysteria2 的 `ports` 与 `mport` 双向映射，保留主端口与跳跃端口范围。
+
+## 外部订阅的协议识别与 Hysteria2 证书指纹
+
+抓取外部源时发送 Clash Meta 客户端标识，让按客户端选择格式的上游返回对应订阅。Hysteria2 分享链接的 `pinSHA256` 与 Mihomo 的 `fingerprint` 双向转换，原始链接、Base64 和 Clash 产物都保留证书固定校验。
+
 ## 首页显示 Clash 更新失败原因（#56）
 
 首页按所选格式判断最近一次更新结果。Clash 转换失败时保留旧文件的成功时间，原因链接打开对应任务的脱敏错误和警告。手动生成在预检失败时也会留下任务和终态事件。
