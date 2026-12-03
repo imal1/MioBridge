@@ -36,7 +36,7 @@ test('订阅首页可直接复制 Clash 地址，操作始终在视口宽度内'
 test('生成失败后仍可复制旧订阅并查看该任务日志', async ({ page, control, snapshot }) => {
   await control({ subscriptionJobStatus: 'failed' });
   await page.goto('/');
-  await expect(page.getByText('上次更新失败，旧订阅仍可用。', { exact: false })).toBeVisible();
+  await expect(page.getByText('上次生成失败，旧订阅仍可用。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeEnabled();
   const job = (await snapshot()).subscriptionJobs?.find(item => item.status === 'failed');
   expect(job?.id).toBeTruthy();
@@ -49,7 +49,7 @@ test('历史部分成功任务保留上次 Clash 配置，并显示脱敏后的�
   await control({ subscriptionJobStatus: 'partial', clashGenerationFailed: true, artifactStale: 'clash.yaml' });
   await page.goto('/');
   const reason = page.getByRole('link', { name: '查看原因' });
-  await expect(page.getByText('上次更新失败，旧订阅仍可用。', { exact: false })).toBeVisible();
+  await expect(page.getByText('上次生成失败，旧订阅仍可用。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeEnabled();
   await expect(page.locator('time[datetime]')).toHaveAttribute('datetime', '2026-01-01T00:00:00.000Z');
   await reason.click();
@@ -66,7 +66,7 @@ test('订阅首页一键生成首份 Clash 配置，并保留任务历史入口'
   await expect(page.getByRole('heading', { name: '尚未生成订阅' })).toBeVisible();
   const submitted = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/subscription-jobs' && response.request().method() === 'POST');
-  await page.getByRole('button', { name: '更新订阅', exact: true }).click();
+  await page.getByRole('button', { name: '生成订阅', exact: true }).click();
   const response = await submitted;
   expect(response.status()).toBe(202);
   const { data: { jobId } } = await response.json();
@@ -82,16 +82,16 @@ test('订阅首页一键生成首份 Clash 配置，并保留任务历史入口'
   await expect(page).toHaveURL(/\/manage\/jobs$/);
 });
 
-test('首次未生成时保留添加来源入口，并显示更新被拒的原因', async ({ page, control }) => {
+test('首次未生成时保留添加来源入口，并显示生成被拒的原因', async ({ page, control }) => {
   await control({ artifactsMissing: true, subscriptionReady: false });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '尚未生成订阅' })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeDisabled();
   await expect(page.getByRole('link', { name: '添加外部订阅源' })).toHaveAttribute('href', '/sources');
   await expect(page.getByRole('link', { name: '添加服务器' })).toHaveAttribute('href', '/nodes?intent=add');
-  const update = page.getByRole('button', { name: '更新订阅', exact: true });
+  const update = page.getByRole('button', { name: '生成订阅', exact: true });
   await update.click();
-  await expect(page.getByRole('alert')).toContainText('提交更新失败：没有可读来源');
+  await expect(page.getByRole('alert')).toContainText('提交生成任务失败：没有可读来源');
   await expect(update).toBeEnabled();
   await expect(page).toHaveURL(/\/$/);
 });
