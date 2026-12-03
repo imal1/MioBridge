@@ -36,7 +36,22 @@ miobridge config set app.public_base_url https://subscriptions.example.com
 miobridge subscription url --qr
 ```
 
-反向代理需保留 Host、转发 `/api/`、`/clash.yaml` 和 `/health`，关闭 SSE 缓冲并保留长连接。公网地址变化即时生效；端口及底层网络超时配置按配置页的「需重启」提示处理。不要把 `127.0.0.1` 或内网地址发给外网客户端。
+反向代理需保留 Host、转发 `/api/`、`/clash.yaml` 和 `/health`，关闭 SSE 缓冲并保留长连接。推荐的 Nginx 纯反代 `location /` 配置如下：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 1h;
+}
+```
+
+不要用 `root`/`alias` 直接托管前端目录，不要开启 `proxy_cache`，也不要单独拦截 `.html`/`.js`/`.css`；MioBridge 内置静态服务已为 HTML 返回防缓存响应头（含 `X-Accel-Expires: 0`），并为带内容哈希的静态资源返回 `immutable` 缓存头。公网地址变化即时生效；端口及底层网络超时配置按配置页的「需重启」提示处理。不要把 `127.0.0.1` 或内网地址发给外网客户端。
 
 若旧站点把 `directories.data_dir`（默认 `~/.config/miobridge/www`）直接作为静态根目录，升级前将 `/clash.yaml` 的请求转发给 Dashboard，使订阅令牌校验生效。撤下整个数据目录的静态映射，清除代理或 CDN 中缓存的旧文本订阅。通过公网域名确认 `/raw.txt` 和 `/subscription.txt` 均返回 404，再用 `miobridge subscription url` 打印的完整地址重新导入客户端。旧配置可以继续加载，`subscription.clash_filename` 的历史值会被忽略。
 

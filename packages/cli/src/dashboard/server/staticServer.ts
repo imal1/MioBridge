@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { stat } from 'node:fs/promises';
-import { extname, join, normalize, posix, relative, resolve, sep } from 'node:path';
+import { basename, extname, join, normalize, posix, relative, resolve, sep } from 'node:path';
 import { DASHBOARD_RESERVED_PATHS } from '../provider.js';
 import type { DashboardRequest, DashboardResponse } from './http.js';
 
@@ -53,18 +53,26 @@ function getContentType(filePath: string): string {
   return TEXT_MIME[ext] ?? DEFAULT_MIME;
 }
 
-function isCacheImmutable(filePath: string): boolean {
-  return /[.-][0-9a-f]{8,}\./.test(filePath);
+function isCacheImmutable(root: string, filePath: string): boolean {
+  if (extname(filePath).toLowerCase() === '.html') return false;
+  const rel = relative(root, filePath).replaceAll('\\', '/');
+  const name = basename(filePath);
+  if (/[.-][0-9a-f]{8,}\./.test(name)) return true;
+  // Vite emits content-hashed bundles under assets/ using 8-char base64url digests.
+  return rel.startsWith('assets/') && /-[A-Za-z0-9_-]{8}\.[a-z0-9]+(?:\.map)?$/i.test(name);
 }
 
-async function serveFile(filePath: string, res: DashboardResponse): Promise<true> {
+async function serveFile(root: string, filePath: string, res: DashboardResponse): Promise<true> {
   const contentType = getContentType(filePath);
   res.header('Content-Type', contentType);
 
-  if (isCacheImmutable(filePath)) {
+  if (isCacheImmutable(root, filePath)) {
     res.header('Cache-Control', CACHE_IMMUTABLE);
   } else {
     res.header('Cache-Control', CACHE_NO);
+    res.header('Pragma', 'no-cache');
+    res.header('Expires', '0');
+    res.header('X-Accel-Expires', '0');
   }
 
   try {
@@ -105,7 +113,7 @@ export async function serveStatic(
       const indexPath = join(filePath, 'index.html');
       try {
         await stat(indexPath);
-        return serveFile(indexPath, res);
+        return serveFile(root, indexPath, res);
       } catch {
         res.status(403).text('Forbidden');
         return true;
@@ -113,7 +121,7 @@ export async function serveStatic(
     }
 
     if (details.isFile()) {
-      return serveFile(filePath, res);
+      return serveFile(root, filePath, res);
     }
 
     res.status(403).text('Forbidden');
@@ -123,7 +131,7 @@ export async function serveStatic(
       const indexPath = join(root, 'index.html');
       try {
         await stat(indexPath);
-        return serveFile(indexPath, res);
+        return serveFile(root, indexPath, res);
       } catch {
         // no fallback
       }
