@@ -108,3 +108,31 @@ it('uses persistent cached sources in a scheduled job after restart and preserve
     expect(await readFile(join(paths.dataDir, 'clash.yaml'), 'utf8')).toBe(published);
   } finally { scheduler?.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+it('refreshes a pasted source through the admin API independently of publication and masks node links', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-source-lines-'));
+  const fetch = vi.fn(async () => '');
+  const composition = createNodeCore({ env: { MIOBRIDGE_CONFIG_DIR: root, PATH: '' }, fetchExternalSubscription: fetch,
+    probeExternalLines: async lines => new Map(lines.map(line => [line.id, 'reachable'])) });
+  const app = createDashboardApp({ auth: composition.core.auth, root, fallbackToIndex: false, reservedPaths: ['/api'],
+    dependencies: createNodeDashboardDependencies(composition) });
+  try {
+    const headers = { authorization: `Bearer ${(await composition.core.auth.ensure()).admin_token}` };
+    const path = '/api/subscription-sources';
+    const create = await app.inject({ method: 'POST', url: path, headers, payload: { name: 'Batch', kind: 'paste', content: 'trojan://paste-secret@node.example:443#HK' } });
+    expect(create.statusCode).toBe(201);
+    const { id } = create.json().data.source;
+    const url = `${path}/${id}`;
+    expect((await app.inject({ method: 'POST', url: `${url}/refresh` })).statusCode).toBe(401);
+    expect((await app.inject({ url: `${url}/lines` })).statusCode).toBe(401);
+    const refresh = await app.inject({ method: 'POST', url: `${url}/refresh`, headers });
+    expect(refresh.statusCode).toBe(200);
+    expect(refresh.json().data.lines).toMatchObject([{ name: 'HK', health: 'reachable' }]);
+    const lookup = await app.inject({ url: `${url}/lines`, headers });
+    expect(lookup.json().data.lines).toEqual(refresh.json().data.lines);
+    expect([create.body, refresh.body, lookup.body].join('')).not.toContain('paste-secret');
+    expect(await app.inject({ url: `${path}/missing/lines`, headers })).toMatchObject({ statusCode: 404 });
+    await expect(readFile(join(composition.paths.dataDir, 'clash.yaml'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(fetch).not.toHaveBeenCalled();
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});

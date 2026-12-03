@@ -28,6 +28,7 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     env: { MIOBRIDGE_CONFIG_DIR: dir },
     local: { isAvailable: async () => true, extractNodeUrls: async () => [node('local')] },
     remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
+    probeExternalLines: async lines => new Map(lines.map(line => [line.id, 'reachable'])),
     fetchExternalSubscription: async url => {
       if (new URL(url).hostname === 'backup.example.test') return node('backup');
       if (primary === null) throw new Error('模拟上游暂时不可用');
@@ -53,6 +54,24 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     await page.reload();
     const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '主来源' }) });
     await expect(card).toContainText('尚未刷新');
+
+    await card.getByRole('button', { name: '刷新线路' }).click();
+    await expect(card.getByText(/主控线路检测/)).toBeVisible();
+    await expect(card).toContainText('连通');
+    expect((await page.request.get(`${origin}/clash.yaml`)).status()).toBe(404);
+    await page.getByRole('button', { name: '粘贴节点链接' }).click();
+    const batch = page.getByRole('dialog');
+    await batch.getByLabel('来源名称').fill('临时链接');
+    await batch.getByLabel('原始订阅文本').fill(node('pasted'));
+    await batch.getByRole('button', { name: '保存' }).click();
+    await expect(batch).toHaveCount(0);
+    await page.reload();
+    const pasted = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '临时链接' }) });
+    await pasted.getByRole('button', { name: '查看线路' }).click();
+    await expect(pasted).toContainText('未检测');
+    await pasted.getByRole('button', { name: '删除' }).click();
+    await page.getByRole('button', { name: '确认删除' }).click();
+    await expect(pasted).toHaveCount(0);
 
     async function generateAndRead(expected: string[]) {
       const submitted = page.waitForResponse(response => response.url().endsWith('/api/subscription-jobs') && response.request().method() === 'POST');
@@ -92,6 +111,8 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     } finally { await mobile.close(); }
 
     primary = node('recovered');
+    await card.getByRole('button', { name: '刷新线路' }).click();
+    await expect(card.getByText('recovered', { exact: true })).toBeVisible();
     await generateAndRead(['local', 'recovered', 'backup']);
     await expect(card).toContainText('刷新成功');
     await expect(card.getByText('未使用', { exact: true })).toBeVisible();

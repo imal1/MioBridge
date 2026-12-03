@@ -9,6 +9,8 @@ export interface CollectedProxySource {
   clashProxy?: ClashProxy;
   /** Stable owner of a published external link. Its nodeId identifies the collected revision. */
   externalSourceId?: string;
+  nodeName?: string;
+  lineId?: string;
   /** 来源所属节点的订阅出口设置；由收集方附带，生成产物时统一应用。 */
   proxy?: NodeProxyConfig;
 }
@@ -138,9 +140,9 @@ function aliasKey(source: CollectedProxySource, name: string): string {
   return JSON.stringify([source.kernel, source.externalSourceId, source.nodeId, name]);
 }
 
-export function mergeSubscriptionSources(candidates: CollectedProxySource[], warnings: string[], reservedNames: readonly string[] = []) {
+export function mergeSubscriptionSources(candidates: CollectedProxySource[], warnings: string[], reservedNames: readonly string[] = [], assignFinalNames = false) {
   const blockingErrors: string[] = [];
-  if (!candidates.some(source => source.kernel === 'external')) return { sources: applyNodeDisplayNames(dedupeProxySources(candidates)), blockingErrors };
+  if (!assignFinalNames && !candidates.some(source => source.kernel === 'external')) return { sources: applyNodeDisplayNames(dedupeProxySources(candidates)), blockingErrors };
 
   const entries: MergeEntry[] = [];
   const aliases = new Map<string, MergeEntry | null>();

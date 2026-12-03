@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { isCurrentDefaultTemplate, isPreviousDefaultTemplate } from '../config/templateVersions.js';
@@ -75,8 +76,8 @@ export class MihomoAdapter {
       return { version, build_time: new Date().toISOString(), commit: 'unknown' };
     } catch (error) { this.options.logger.error('获取 mihomo 版本失败', { error: String(error) }); return null; }
   }
-  async prepareTemplate() {
-    const document = await this.loadTemplate();
+  async prepareTemplate(source?: string) {
+    const document = source === undefined ? await this.loadTemplate() : YAML.parseDocument(source);
     const groups = document.get('proxy-groups', true);
     if (!YAML.isSeq(groups)) throw new Error('Mihomo 模板 proxy-groups 必须是数组');
     const reservedNames: string[] = [...MIHOMO_RESERVED_NAMES];
@@ -103,7 +104,7 @@ export class MihomoAdapter {
     return this.renderClash(proxies, template);
   }
   private async renderClash(input: ClashProxy[], template?: YAML.Document): Promise<string> {
-    if (input.length === 0) throw new Error('未找到有效的代理节点');
+    if (input.length === 0 && !template?.has('x-miobridge-lines')) throw new Error('未找到有效的代理节点');
     // 不同代理可能共用同一显示名（如同机多端口、ps 相同的 vmess），而 mihomo 把重名当非法配置直接拒绝；
     // 为后续重名追加序号，首个保留原名，保证全部节点都能进入产物。
     const used = new Set<string>();
@@ -121,21 +122,29 @@ export class MihomoAdapter {
       return name === proxy.name ? proxy : { ...proxy, name };
     });
     const names = proxies.map(proxy => proxy.name);
-    const document = template ?? await this.loadTemplate();
+    const document = template ?? await this.loadTemplate(true);
     document.set('proxies', proxies);
-    this.injectProxyNames(document, names);
+    const edited = document.has('x-miobridge-lines');
+    this.injectProxyNames(document, names, edited);
+    document.delete('x-miobridge-lines');
+    document.delete('x-miobridge-policy');
     const yaml = document.toString({ lineWidth: 0 });
     const output = `# Clash 配置文件\n# 由 miobridge 生成，mihomo 可用时自动验证\n# 生成时间: ${new Date().toISOString()}\n# 节点数量: ${proxies.length}\n\n${yaml}`;
     await this.validate(output);
     return output;
   }
-  private async loadTemplate(): Promise<YAML.Document.Parsed> {
+  private async loadTemplate(temporaryConversion = false): Promise<YAML.Document.Parsed> {
     const userTemplate = join(this.options.paths.baseDir, 'template.user.yaml');
-    const path = await this.options.fs.exists(userTemplate) ? userTemplate : this.getTemplatePath();
+    let path = await this.options.fs.exists(userTemplate) ? userTemplate : this.getTemplatePath();
     if (!await this.options.fs.exists(path)) {
       throw new Error(`Mihomo YAML 模板不存在: ${path}；请重新安装 MioBridge 或创建该文件`);
     }
     let source = await this.options.fs.readFile(path);
+    // A one-shot text conversion must not refer to the selected lines of the published subscription.
+    if (temporaryConversion && path === userTemplate && YAML.parseDocument(source).has('x-miobridge-lines')) {
+      path = this.getTemplatePath();
+      source = await this.options.fs.readFile(path);
+    }
     if (path !== userTemplate && isPreviousDefaultTemplate(source)) {
       const staged = `${path}.new`;
       if (await this.options.fs.exists(staged)) {
@@ -158,7 +167,7 @@ export class MihomoAdapter {
     }
     return document;
   }
-  private injectProxyNames(document: YAML.Document, names: readonly string[]): void {
+  private injectProxyNames(document: YAML.Document, names: readonly string[], edited: boolean): void {
     const groups = document.get('proxy-groups', true);
     if (!YAML.isSeq(groups)) throw new Error('Mihomo 模板 proxy-groups 必须是数组');
     let placeholders = 0;
@@ -173,7 +182,7 @@ export class MihomoAdapter {
         placeholders += 1;
       }
     }
-    if (placeholders === 0) {
+    if (!edited && placeholders === 0) {
       throw new Error(`Mihomo 模板至少需要一个 ${NODE_PLACEHOLDER} 节点占位符`);
     }
   }
@@ -257,7 +266,7 @@ export class MihomoAdapter {
     // 而非让整个 Clash 生成失败。mihomo 存在却校验不过（配置真非法）才向上抛错。
     if (!executable) { this.options.logger.warn('mihomo 不可用，跳过 Clash 配置校验'); return; }
     const configDir = this.options.paths.managedPath('mihomo');
-    const temp = join(configDir, 'temp-config.yaml');
+    const temp = join(configDir, 'temp-config-' + randomUUID() + '.yaml');
     await this.options.fs.mkdir(configDir);
     await this.options.fs.writeFile(temp, config);
     // 首次校验需下载 geodata（GEOSITE/GEOIP 规则的前置），30s 常不够；下载完成后有缓存，后续校验秒回。

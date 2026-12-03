@@ -1,6 +1,7 @@
+import type { TemplateDraft, TemplateEditorView } from '@miobridge/core';
 import ky, { HTTPError } from 'ky';
 import { KERNEL_TYPES, type ArtifactState, type ComponentDeployStatus, type ComponentState, type DeployComponent, type DeployOperation, type KernelDetection, type KernelType, type MetricsSnapshot, type MetricsSummary, type NodeConfig, type NodeKernelConfig, type NodeProxyConfig, type SshAuthMethod, type SubscriptionJob, type SubscriptionPolicy, type SubscriptionPreflight } from '@/lib/types';
-import type { ConfigFieldDefinition, SubscriptionSource } from '@/lib/types';
+import type { ConfigFieldDefinition, ExternalCatalogLine, SubscriptionSource } from '@/lib/types';
 import type { FrontendConfig } from '@/lib/configApi';
 
 export type DetectKernelsPayload =
@@ -559,12 +560,22 @@ class ApiService {
     catch (error) { return this.handleError(error); }
   }
 
-  async createSubscriptionSource(source: { name: string; url: string }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
+  async getSubscriptionSourceLines(id: string): Promise<ApiResponse<{ lines: ExternalCatalogLine[] }>> {
+    try { return await apiClient.get(`api/subscription-sources/${encodeURIComponent(id)}/lines`).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async refreshSubscriptionSource(id: string): Promise<ApiResponse<{ source: SubscriptionSource; lines: ExternalCatalogLine[] }>> {
+    try { return await apiClient.post(`api/subscription-sources/${encodeURIComponent(id)}/refresh`, { timeout: false }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async createSubscriptionSource(source: { name: string; url: string } | { name: string; kind: 'paste'; content: string }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
     try { return await apiClient.post('api/subscription-sources', { json: source }).json(); }
     catch (error) { return this.handleError(error); }
   }
 
-  async updateSubscriptionSource(id: string, patch: { name?: string; url?: string; enabled?: boolean }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
+  async updateSubscriptionSource(id: string, patch: { name?: string; url?: string; content?: string; enabled?: boolean }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
     try { return await apiClient.patch(`api/subscription-sources/${encodeURIComponent(id)}`, { json: patch }).json(); }
     catch (error) { return this.handleError(error); }
   }
@@ -625,6 +636,21 @@ class ApiService {
 
   async updateSubscriptionPolicy(policy: SubscriptionPolicy): Promise<ApiResponse<SubscriptionPolicy>> {
     try { return await apiClient.put('api/subscription-policy', { json: policy }).json<ApiResponse<SubscriptionPolicy>>(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async readTemplate(): Promise<ApiResponse<TemplateEditorView>> {
+    try { return await apiClient.get('api/template').json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async previewTemplate(draft: TemplateDraft): Promise<ApiResponse<TemplateEditorView>> {
+    try { return await apiClient.post('api/template/preview', { json: draft, timeout: false }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async saveTemplate(draft: TemplateDraft): Promise<ApiResponse<TemplateEditorView>> {
+    try { return await apiClient.put('api/template', { json: draft, timeout: false, retry: 0 }).json(); }
     catch (error) { return this.handleError(error); }
   }
 

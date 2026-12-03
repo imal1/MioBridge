@@ -159,6 +159,16 @@ export function registerApplicationRoutes(registrar: DashboardRouteRegistrar, de
     const source = await deps.core.externalSources.create(sourceInput(req.body));
     res.status(201).json(envelope(req, { source }));
   });
+  route(registrar, 'GET', '/api/subscription-sources/:id/lines', async (req, res) => {
+    const lines = await deps.core.externalSources.sourceLines(req.params.id!);
+    if (!lines) return sendError(req, res, 'SOURCE_NOT_FOUND', '订阅来源不存在', false, 404);
+    res.json(envelope(req, { lines }));
+  });
+  route(registrar, 'POST', '/api/subscription-sources/:id/refresh', async (req, res) => {
+    const result = await deps.core.externalSources.refresh(req.params.id!);
+    if (!result) return sendError(req, res, 'SOURCE_NOT_FOUND', '订阅来源不存在', false, 404);
+    res.json(envelope(req, result));
+  });
   route(registrar, 'PATCH', '/api/subscription-sources/:id', async (req, res) => {
     const source = await deps.core.externalSources.update(req.params.id!, sourceInput(req.body));
     if (!source) return sendError(req, res, 'SOURCE_NOT_FOUND', '订阅来源不存在', false, 404);
@@ -209,6 +219,16 @@ export function registerApplicationRoutes(registrar: DashboardRouteRegistrar, de
   });
   route(registrar, 'PUT', '/api/subscription-policy', async (req, res) => {
     await sendResult(req, res, await deps.subscription.updatePolicy(req.body));
+  });
+
+  route(registrar, 'GET', '/api/template', async (req, res) => {
+    res.json(envelope(req, await deps.core.templateEditor.read()));
+  });
+  route(registrar, 'POST', '/api/template/preview', async (req, res) => {
+    res.json(envelope(req, await deps.core.templateEditor.preview(req.body)));
+  });
+  route(registrar, 'PUT', '/api/template', async (req, res) => {
+    res.json(envelope(req, await deps.core.templateEditor.save(req.body)));
   });
 
   route(registrar, 'GET', '/api/config/schema', async (req, res) => {
@@ -544,6 +564,8 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     ['Deployments', 'GET', '/api/deployments/agent/manual-config', '下载手动安装 Agent 配置'],
     ['Subscriptions', 'GET', '/api/subscription-sources', '列出外部订阅来源'],
     ['Subscriptions', 'POST', '/api/subscription-sources', '创建外部订阅来源'],
+    ['Subscriptions', 'GET', '/api/subscription-sources/{id}/lines', '查看来源上次刷新的线路目录'],
+    ['Subscriptions', 'POST', '/api/subscription-sources/{id}/refresh', '刷新来源目录并检测线路连通性'],
     ['Subscriptions', 'PATCH', '/api/subscription-sources/{id}', '更新外部订阅来源'],
     ['Subscriptions', 'DELETE', '/api/subscription-sources/{id}', '删除外部订阅来源'],
     ['Subscriptions', 'POST', '/api/subscription-jobs/preflight', '预检订阅来源'],
@@ -557,6 +579,9 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     ['Artifacts', 'POST', '/api/artifacts/validate', '验证正式产物'],
     ['Subscriptions', 'GET', '/api/subscription-policy', '读取订阅策略'],
     ['Subscriptions', 'PUT', '/api/subscription-policy', '保存订阅策略'],
+    ['Templates', 'GET', '/api/template', '读取当前生效的模板及已有线路'],
+    ['Templates', 'POST', '/api/template/preview', '校验表单并预览脱敏线路、策略组与规则'],
+    ['Templates', 'PUT', '/api/template', '原子保存用户模板'],
     ['Configuration', 'GET', '/api/config/schema', '查询配置字段定义'],
     ['Configuration', 'GET', '/api/config/effective', '查询当前生效配置'],
     ['Configuration', 'POST', '/api/config/validate', '验证配置草稿'],
@@ -607,8 +632,8 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
           tags: [tag], summary, ...(tag === 'Deprecated' ? { deprecated: true } : {}),
           parameters: parametersFor(method, path),
           ...(body ? { requestBody: body } : {}),
-          ...(sourceRoute || path === '/api/file/clash' ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
-          responses: sourceRoute ? sourceResponses(method) : {
+          ...(sourceRoute || path.startsWith('/api/template') || path === '/api/file/clash' ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
+          responses: sourceRoute ? sourceResponses(method, path) : {
             [accepted ? 202 : 200]: { description: accepted ? '任务已接受并进入队列' : '成功' },
             400: { description: '请求字段无效' },
             500: { description: '服务端处理失败' },
@@ -703,6 +728,8 @@ function objectSchema(properties: Record<string, unknown>, required?: string[]):
 }
 
 const SOURCE_INPUT_PROPERTIES = {
+  kind: { type: 'string', enum: ['url', 'paste'] },
+  content: { type: 'string', writeOnly: true, description: '每行一个节点链接' },
   name: { type: 'string', minLength: 1 },
   url: { type: 'string', format: 'uri', writeOnly: true },
   enabled: { type: 'boolean' },
@@ -718,22 +745,27 @@ const sourceProperties = {
   skippedCount: { type: 'integer' },
   skipReasons: { type: 'array', items: objectSchema({ reason: STRING_SCHEMA, count: { type: 'integer' } }, ['reason', 'count']) },
 };
-const SOURCE_SCHEMA = objectSchema(sourceProperties, Object.keys(sourceProperties));
+const SOURCE_SCHEMA = objectSchema({ ...sourceProperties, kind: SOURCE_INPUT_PROPERTIES.kind, catalogUpdatedAt: { type: 'string', format: 'date-time' } }, Object.keys(sourceProperties));
 
-function sourceResponses(method: string): Record<string, unknown> {
+function sourceResponses(method: string, path: string): Record<string, unknown> {
   const source = { $ref: '#/components/schemas/Source' };
-  const data = method === 'GET' ? objectSchema({ sources: { type: 'array', items: source } }, ['sources'])
+  const lines = { type: 'array', items: objectSchema({ id: STRING_SCHEMA, sourceId: STRING_SCHEMA, sourceName: STRING_SCHEMA,
+    name: STRING_SCHEMA, protocol: STRING_SCHEMA, health: { enum: ['reachable', 'unreachable', 'untested'] },
+    checkedAt: { type: ['string', 'null'], format: 'date-time' } }, ['id', 'sourceId', 'sourceName', 'name', 'protocol', 'health', 'checkedAt']) };
+  const data = path.endsWith('/refresh') ? objectSchema({ source, lines }, ['source', 'lines'])
+    : path.endsWith('/lines') ? objectSchema({ lines }, ['lines'])
+    : method === 'GET' ? objectSchema({ sources: { type: 'array', items: source } }, ['sources'])
     : method === 'DELETE' ? objectSchema({ id: STRING_SCHEMA }, ['id']) : objectSchema({ source }, ['source']);
   const schema = objectSchema({
     success: { const: true }, data, timestamp: { type: 'string', format: 'date-time' },
     requestId: STRING_SCHEMA, role: { const: 'admin' },
   }, ['success', 'data', 'timestamp', 'requestId', 'role']);
   return {
-    [method === 'POST' ? 201 : 200]: { description: '成功', content: { 'application/json': { schema } } },
+    [method === 'POST' && !path.endsWith('/refresh') ? 201 : 200]: { description: '成功', content: { 'application/json': { schema } } },
     401: { description: '需要管理员登录' },
     ...(method !== 'GET' ? { 403: { description: '跨站请求被拒绝' } } : {}),
     ...(method === 'POST' || method === 'PATCH' ? { 400: { description: '请求字段无效' } } : {}),
-    ...(method === 'PATCH' || method === 'DELETE' ? { 404: { description: '订阅来源不存在' } } : {}),
+    ...(path.includes('{id}') ? { 404: { description: '订阅来源不存在' } } : {}),
   };
 }
 
@@ -775,6 +807,18 @@ const CHANGES_SCHEMA = {
   items: objectSchema({ path: { type: 'string' }, value: {} }, ['path', 'value']),
 } as const;
 
+const templateBody = jsonBody('选择线路、策略组、规则包、单条例外与兜底目标', true, objectSchema({
+  resetGroups: { type: 'boolean' },
+  overrides: { type: 'object', additionalProperties: { type: 'boolean' } },
+  groups: { type: 'array', items: objectSchema({
+    name: STRING_SCHEMA, type: STRING_SCHEMA, enabled: { type: 'boolean' },
+    members: { type: 'array', items: STRING_SCHEMA },
+  }, ['name', 'type', 'enabled', 'members']) },
+  rules: { type: 'array', items: STRING_SCHEMA },
+  packs: { type: 'array', items: objectSchema({ id: STRING_SCHEMA, target: STRING_SCHEMA }, ['id', 'target']) },
+  fallback: STRING_SCHEMA,
+}, ['overrides', 'groups', 'rules', 'packs', 'fallback']));
+
 const REQUEST_BODIES: Record<string, Record<string, unknown>> = {
   'POST /api/cluster/nodes': jsonBody('新建节点档案', true, objectSchema({
     name: STRING_SCHEMA, host: STRING_SCHEMA, location: STRING_SCHEMA,
@@ -811,7 +855,9 @@ const REQUEST_BODIES: Record<string, Record<string, unknown>> = {
     }),
   }, ['nodeId', 'component', 'operation'])),
   'POST /api/subscription-sources': jsonBody('创建来源，下次生成时采集', true, {
-    ...objectSchema({ ...SOURCE_INPUT_PROPERTIES, enabled: { type: 'boolean', default: true } }, ['name', 'url']),
+    ...objectSchema({ ...SOURCE_INPUT_PROPERTIES, enabled: { type: 'boolean', default: true } }, ['name']),
+    oneOf: [{ required: ['url'], properties: { kind: { const: 'url' } } },
+      { required: ['kind', 'content'], properties: { kind: { const: 'paste' } } }],
     additionalProperties: false,
   }),
   'PATCH /api/subscription-sources/{id}': jsonBody('只提交需要更改的字段，保留原地址时省略 url', true, {
@@ -826,6 +872,8 @@ const REQUEST_BODIES: Record<string, Record<string, unknown>> = {
     retryDelaysMinutes: { type: 'array', items: { type: 'integer', minimum: 1 } },
     backupRetention: { type: 'integer', minimum: 1 },
   }, ['enabled', 'cron', 'freshnessHours', 'nodeDropPercent', 'retryDelaysMinutes', 'backupRetention'])),
+  'POST /api/template/preview': templateBody,
+  'PUT /api/template': templateBody,
   'POST /api/config/validate': jsonBody('校验配置草稿', true, objectSchema({ changes: CHANGES_SCHEMA }, ['changes'])),
   'PATCH /api/config': jsonBody('原子提交配置变更', true, objectSchema({ changes: CHANGES_SCHEMA }, ['changes'])),
   'POST /api/config/import/preview': jsonBody('预览导入内容与当前生效值的差异', true, objectSchema({

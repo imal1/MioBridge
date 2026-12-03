@@ -176,7 +176,14 @@ export interface ComponentState {
   error?: string;
 }
 
+export interface ExternalCatalogLine {
+  id: string; sourceId: string; sourceName: string; name: string; protocol: string;
+  health: 'reachable' | 'unreachable' | 'untested'; checkedAt: string | null;
+}
+
 export interface SubscriptionSource {
+  kind?: 'url' | 'paste';
+  catalogUpdatedAt?: string;
   id: string;
   name: string;
   enabled: boolean;

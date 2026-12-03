@@ -3,36 +3,78 @@ import type { ClashProxy } from '../kernels/mihomoAdapter.js';
 import type { StateStore } from '../state/stateStore.js';
 import { fetchExternalSubscription, SubscriptionReadError, validateExternalUrl } from './externalFetch.js';
 import { parseExternalSubscription } from './externalParser.js';
+import { identifyLines, lineCandidates, reconcileLines, type ExternalLine, type ExternalLineProbe, type LineHealth, type StoredLine } from './externalLines.js';
 import type { CollectedProxySource } from './sources.js';
 
 export interface ExternalSource {
+  kind?: 'url' | 'paste'; catalogUpdatedAt?: string;
   id: string; name: string; enabled: boolean; maskedUrl: string;
   status: 'pending' | 'disabled' | 'success' | 'cached' | 'failed';
   lastAttemptAt: string | null; lastSuccessAt: string | null;
   nodeCount: number; usedCache: boolean; error: string | null;
   skippedCount: number; skipReasons: { reason: string; count: number }[];
 }
-interface StoredSource extends ExternalSource { url: string; revision: string; legacyRevision?: string; acceptedUrls: string[]; acceptedClashProxies?: ClashProxy[] }
-export interface ExternalRead { id: string; revision: string; attemptedAt: string; freshUrls?: string[]; freshClashProxies?: ClashProxy[] }
+interface StoredSource extends ExternalSource {
+  url: string; deleted?: true; content?: string; lines?: StoredLine[]; removedIds?: string[]; refreshToken?: string;
+  acceptedAt?: string | null; revision: string; legacyRevision?: string; acceptedUrls: string[]; acceptedClashProxies?: ClashProxy[] }
+export interface ExternalRead { id: string; revision: string; attemptedAt: string; usedCache?: boolean; freshUrls?: string[]; freshClashProxies?: ClashProxy[] }
 const storageKey = 'external-subscriptions/sources.json';
-function summary({ url, revision, legacyRevision, acceptedUrls, acceptedClashProxies, ...source }: StoredSource): ExternalSource { return source; }
+type PersistedSource = StoredSource | (Omit<StoredSource, 'acceptedUrls'> & { urls: string[] });
+function summary(source: StoredSource): ExternalSource {
+  return {
+    id: source.id, name: source.name, kind: source.kind ?? 'url', enabled: source.enabled, maskedUrl: source.maskedUrl,
+    status: source.status, lastAttemptAt: source.lastAttemptAt, lastSuccessAt: source.lastSuccessAt,
+    nodeCount: source.nodeCount, usedCache: source.usedCache, error: source.error,
+    skippedCount: source.skippedCount, skipReasons: source.skipReasons,
+    ...(source.catalogUpdatedAt && { catalogUpdatedAt: source.catalogUpdatedAt }),
+  };
+}
 function emptyState(enabled: boolean) {
   return { status: enabled ? 'pending' as const : 'disabled' as const, lastAttemptAt: null, lastSuccessAt: null,
     nodeCount: 0, usedCache: false, error: null, skippedCount: 0, skipReasons: [], acceptedUrls: [], acceptedClashProxies: [], revision: randomUUID() };
+}
+const maxCacheAge = 72 * 60 * 60 * 1000;
+
+function acceptedFresh(source: StoredSource, now: Date) {
+  const stamp = source.acceptedAt === undefined ? source.lastSuccessAt : source.acceptedAt;
+  return stamp !== null && now.getTime() - Date.parse(stamp) <= maxCacheAge;
+}
+
+function pastedLinks(content: unknown) {
+  if (typeof content !== 'string' || !content.trim() || Buffer.byteLength(content) > 1_000_000) throw new Error('请填写最多 1 MB 的节点链接');
+  const lines = content.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!lines.every(line => /^[a-z][a-z0-9+.-]*:\/\//i.test(line))) throw new Error('每行填写一条节点链接');
+  const parsed = parseExternalSubscription(lines.join('\n'));
+  if (parsed.skipReasons.length || !parsed.urls.length) throw new Error('包含无效或不支持的节点链接');
+  return parsed;
 }
 function sourceConfig(input: Record<string, unknown>, previous?: StoredSource) {
   const { name = previous?.name, url = previous?.url, enabled = previous?.enabled ?? true } = input;
   if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new Error('来源名称需要 1 到 200 个字符');
   if (typeof enabled !== 'boolean') throw new Error('启用状态必须是布尔值');
+  const kind = input.kind ?? previous?.kind ?? 'url';
+  if (previous && kind !== (previous.kind ?? 'url')) throw new Error('已保存的来源不能更改类型');
+  if (kind === 'paste') {
+    if (input.url !== undefined) throw new Error('粘贴来源只接收节点链接');
+    const content = input.content ?? previous?.content;
+    if (typeof content !== 'string') throw new Error('请填写节点链接');
+    if (content !== previous?.content) pastedLinks(content);
+    return { name: name.trim(), enabled, kind: 'paste' as const, url: '', maskedUrl: '粘贴的节点链接', content };
+  }
+  if (kind !== 'url' || input.content !== undefined) throw new Error('来源类型或内容无效');
   if (typeof url !== 'string' || !url.trim() || url.length > 8192) throw new Error('请填写有效的 HTTP(S) 订阅地址');
   const parsed = validateExternalUrl(url);
-  return { name: name.trim(), url: parsed.href, enabled, maskedUrl: `${parsed.origin}/…` };
+  return { kind: 'url' as const, name: name.trim(), url: parsed.href, enabled, maskedUrl: `${parsed.origin}/…` };
 }
 
 export class ExternalSourceService {
-  constructor(private readonly state: StateStore, private readonly fetchContent = fetchExternalSubscription, private readonly now = () => new Date()) {}
-  private async read(): Promise<StoredSource[]> {
-    const records: (StoredSource | (Omit<StoredSource, 'acceptedUrls'> & { urls: string[] }))[] = JSON.parse(await this.state.get(storageKey) ?? '[]');
+  onLinesRemoved?: (ids: readonly string[]) => Promise<void>;
+
+  constructor(private readonly state: StateStore, private readonly fetchContent = fetchExternalSubscription,
+    private readonly now = () => new Date(), private readonly probe?: ExternalLineProbe) {}
+  private async read(includeDeleted = false): Promise<StoredSource[]> {
+    const configured: PersistedSource[] = JSON.parse(await this.state.get(storageKey) ?? '[]');
+    const records = includeDeleted ? configured : configured.filter(record => !record.deleted);
     if (records.every(record => 'acceptedUrls' in record)) return records;
     // Earlier versions cached every preflight. Only published links prove acceptance.
     const published: CollectedProxySource[] = JSON.parse(await this.state.get('artifact-state/sources.json') ?? '[]');
@@ -46,7 +88,7 @@ export class ExternalSourceService {
   }
   private mutate<T>(change: (sources: StoredSource[]) => T): Promise<T> {
     return this.state.withLock('external-subscriptions/config', async () => {
-      const sources = await this.read();
+      const sources = await this.read(true);
       const result = change(sources);
       await this.state.set(storageKey, JSON.stringify(sources));
       return result;
@@ -56,46 +98,201 @@ export class ExternalSourceService {
   create(input: Record<string, unknown>) {
     const config = sourceConfig(input);
     return this.mutate(sources => {
-      const source = { id: randomUUID(), ...config, ...emptyState(config.enabled) };
+      const source: StoredSource = { id: randomUUID(), ...config, ...emptyState(config.enabled) };
+      if (config.kind === 'paste') {
+        source.lines = reconcileLines(pastedLinks(config.content).urls, [], []);
+        source.catalogUpdatedAt = this.now().toISOString();
+        source.nodeCount = source.lines.length;
+      }
       sources.push(source);
       return summary(source);
     });
   }
-  update(id: string, input: Record<string, unknown>) {
-    return this.mutate(sources => {
-      const source = sources.find(item => item.id === id);
+  async update(id: string, input: Record<string, unknown>) {
+    const updated = await this.mutate(sources => {
+      const source = sources.find(item => item.id === id && !item.deleted);
       if (!source) return null;
       const config = sourceConfig(input, source);
-      if (config.enabled !== source.enabled || config.url !== source.url) Object.assign(source, emptyState(config.enabled));
+      const urlChanged = config.url !== source.url;
+      const editedPaste = config.kind === 'paste' && config.content !== source.content;
+      if (config.enabled !== source.enabled || urlChanged || editedPaste) {
+        Object.assign(source, emptyState(config.enabled), { acceptedAt: null });
+        delete source.refreshToken;
+        if (urlChanged || editedPaste) {
+          const previous = source.lines ?? [];
+          const next = editedPaste && config.kind === 'paste' ? reconcileLines(pastedLinks(config.content).urls, [], previous) : [];
+          this.replaceLines(source, next);
+          if (urlChanged) delete source.catalogUpdatedAt;
+          else source.catalogUpdatedAt = this.now().toISOString();
+          source.nodeCount = next.length;
+        }
+      }
       Object.assign(source, config);
       return summary(source);
     });
+    if (updated) await this.notifyRemovals();
+    return updated;
   }
-  remove(id: string) {
-    return this.mutate(sources => {
-      const index = sources.findIndex(item => item.id === id);
+  async remove(id: string) {
+    const removed = await this.mutate(sources => {
+      const index = sources.findIndex(item => item.id === id && !item.deleted);
       if (index < 0) return false;
-      sources.splice(index, 1);
+      const source = sources[index]!;
+      const removedIds = [...(source.removedIds ?? []), ...(source.lines ?? []).map(line => line.id)];
+      if (removedIds.length) {
+        // Keep only opaque references so interrupted template cleanup can be retried.
+        sources[index] = { ...emptyState(false), id, deleted: true, name: '', url: '', maskedUrl: '', enabled: false, removedIds };
+      } else sources.splice(index, 1);
       return true;
     });
+    if (removed) await this.notifyRemovals();
+    return removed;
   }
-  async publishIfActive(ids: string[], publish: () => Promise<void>, reads: ExternalRead[] = []) {
+  private async notifyRemovals() {
+    if (!this.onLinesRemoved) return;
+    const ids = await this.confirmedRemovedLineIds();
+    if (ids.length) await this.onLinesRemoved(ids);
+  }
+  async publishIfActive(ids: string[], publish: () => Promise<void>, reads: ExternalRead[] = [], publishedLineIds?: readonly string[], legacyCatalogDefaults = false) {
     await this.state.withLock('external-subscriptions/config', async () => {
-      const configured = await this.read();
+      const configured = await this.read(true);
       const active = new Map(configured.filter(s => s.enabled).map(s => [`external:${s.revision}`, s]));
       if (ids.some(id => !active.has(id)) || reads.some(read => active.get(`external:${read.revision}`)?.id !== read.id)) {
         throw new Error('订阅来源已变更，请重新生成');
       }
+      if (reads.some(read => read.usedCache && !acceptedFresh(active.get(`external:${read.revision}`)!, this.now()))) {
+        throw new Error('已发布的来源缓存超过 72 小时，请重新生成');
+      }
       await publish();
+      const selected = publishedLineIds && new Set(publishedLineIds);
       for (const read of reads) {
         if (!read.freshUrls) continue;
         const source = active.get(`external:${read.revision}`)!;
-        source.acceptedUrls = read.freshUrls;
-        source.acceptedClashProxies = read.freshClashProxies ?? [];
-        source.lastSuccessAt = read.attemptedAt;
+        if (selected && (!legacyCatalogDefaults || source.catalogUpdatedAt)) {
+          const published = identifyLines(lineCandidates(read.freshUrls, read.freshClashProxies ?? []), source.lines ?? [])
+            .filter(line => line.previous && selected.has(line.previous.id));
+          source.acceptedUrls = published.flatMap(line => line.url ? [line.url] : []);
+          source.acceptedClashProxies = published.flatMap(line => line.url ? [] : [line.proxy]);
+        } else {
+          source.acceptedUrls = read.freshUrls;
+          source.acceptedClashProxies = read.freshClashProxies ?? [];
+        }
+        source.acceptedAt = read.attemptedAt;
+        if (!source.lastSuccessAt || source.lastSuccessAt < read.attemptedAt) source.lastSuccessAt = read.attemptedAt;
       }
       if (reads.some(read => read.freshUrls)) await this.state.set(storageKey, JSON.stringify(configured));
     });
+  }
+  private replaceLines(source: StoredSource, lines: StoredLine[]) {
+    const retained = new Set(lines.map(line => line.id));
+    source.removedIds = [...new Set([...(source.removedIds ?? []), ...(source.lines ?? []).map(line => line.id).filter(id => !retained.has(id))])];
+    // Keep the published fallback's original age and membership. Replace credentials only for
+    // those published IDs that survived this refresh, even across several offline generations.
+    const accepted = lineCandidates(source.acceptedUrls, source.acceptedClashProxies ?? []);
+    const publishedIds = new Set(identifyLines(accepted, source.lines ?? lines).map(line => line.previous?.id));
+    const fallback = lines.filter(line => publishedIds.has(line.id));
+    source.acceptedUrls = fallback.flatMap(line => line.url ? [line.url] : []);
+    source.acceptedClashProxies = fallback.flatMap(line => line.url ? [] : [line.proxy]);
+    source.lines = lines;
+  }
+
+  private summaryLines(source: StoredSource): ExternalLine[] {
+    return (source.lines ?? []).map(({ id, proxy, checkedAt, health }) => ({
+      id, name: proxy.name, protocol: proxy.type, checkedAt, health, sourceId: source.id, sourceName: source.name,
+    }));
+  }
+
+  async catalog() {
+    return (await this.read()).filter(source => source.enabled).flatMap(source => this.summaryLines(source));
+  }
+
+  async sourceLines(id: string) {
+    const source = (await this.read()).find(item => item.id === id);
+    return source ? this.summaryLines(source) : null;
+  }
+
+  async confirmedRemovedLineIds() {
+    return (await this.read(true)).flatMap(source => source.removedIds ?? []);
+  }
+
+  private rawLines(source: StoredSource): CollectedProxySource[] {
+    return (source.lines ?? []).map(line => ({
+      lineId: line.id, externalSourceId: source.id, nodeId: `external:${source.revision}`, kernel: 'external', location: '',
+      ...(line.url ? { url: line.url } : { url: '', clashProxy: line.proxy }),
+    }));
+  }
+
+  async catalogSources(): Promise<CollectedProxySource[]> {
+    return (await this.read()).filter(source => source.enabled).flatMap(source => this.rawLines(source));
+  }
+
+  async catalogSnapshot() {
+    const stored = await this.read(true);
+    const active = stored.filter(source => source.enabled);
+    return { sources: active.flatMap(source => this.rawLines(source)), rows: active.flatMap(source => this.summaryLines(source)),
+      removedIds: stored.flatMap(source => source.removedIds ?? []),
+      refreshedSourceIds: active.filter(source => source.catalogUpdatedAt).map(source => source.id) };
+  }
+
+  private async loadContent(source: StoredSource) {
+    return parseExternalSubscription(source.kind === 'paste' ? source.content! : await this.fetchContent(source.url));
+  }
+
+  async refresh(id: string) {
+    const token = randomUUID();
+    const started = this.now().toISOString();
+    const source = await this.mutate(sources => {
+      const source = sources.find(item => item.id === id && !item.deleted);
+      if (!source) return null;
+      if (!source.enabled) throw new Error('请先启用此来源');
+      source.refreshToken = token;
+      return source;
+    });
+    if (!source) return null;
+    let lines: StoredLine[] | undefined;
+    let error: string | null = null;
+    let skipReasons: ExternalSource['skipReasons'] = [];
+    try {
+      const parsed = await this.loadContent(source);
+      skipReasons = parsed.skipReasons;
+      if (!parsed.empty && !parsed.urls.length && !parsed.clashProxies.length) {
+        throw new SubscriptionReadError(skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点');
+      }
+      lines = reconcileLines(parsed.urls, parsed.clashProxies, source.lines ?? []);
+      if (this.probe && lines.length) {
+        const results = await this.probe(lines).catch(() => new Map<string, LineHealth>());
+        const checkedAt = this.now().toISOString();
+        for (const line of lines) {
+          line.health = results.get(line.id) ?? 'untested';
+          line.checkedAt = line.health === 'untested' ? null : checkedAt;
+        }
+      }
+    } catch (cause) {
+      error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败';
+    }
+    const result = await this.mutate(sources => {
+      const current = sources.find(item => item.id === id && !item.deleted);
+      if (!current || current.revision !== source.revision || current.refreshToken !== token) throw new Error('来源在刷新期间已变更，请重新刷新');
+      delete current.refreshToken;
+      current.lastAttemptAt = started;
+      current.error = error;
+      current.skipReasons = skipReasons;
+      current.skippedCount = skipReasons.reduce((count, reason) => count + reason.count, 0);
+      current.usedCache = false;
+      current.status = error ? 'failed' : 'success';
+      if (lines) {
+        // Invalidate preflight snapshots that still carry the previous credentials or deleted lines.
+        current.revision = randomUUID();
+        if (current.acceptedAt === undefined) current.acceptedAt = current.lastSuccessAt;
+        current.catalogUpdatedAt = started;
+        current.lastSuccessAt = started;
+        this.replaceLines(current, lines);
+        current.nodeCount = lines.length;
+      }
+      return { source: summary(current), lines: this.summaryLines(current) };
+    });
+    await this.notifyRemovals();
+    return result;
   }
   async activeVersions() {
     return (await this.read()).filter(s => s.enabled).map(({ id, revision, legacyRevision }) => ({ id, revision, legacyRevision }));
@@ -112,24 +309,26 @@ export class ExternalSourceService {
       let skipReasons: ExternalSource['skipReasons'] = [];
       let error: string | null = null;
       try {
-        const parsed = parseExternalSubscription(await this.fetchContent(source.url));
+        const parsed = await this.loadContent(source);
         urls = parsed.urls;
         clashProxies = parsed.clashProxies;
         skipReasons = parsed.skipReasons;
-        if (!urls.length && !clashProxies.length) error = skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点';
+        const confirmedEmpty = parsed.empty && source.catalogUpdatedAt && source.lines?.length === 0;
+        if (!urls.length && !clashProxies.length && !confirmedEmpty) error = skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点';
       } catch (cause) { error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败'; }
       await this.mutate(sources => {
         const current = sources.find(s => s.revision === source.revision);
         if (!current) return;
-        const candidateUrls = error ? current.acceptedUrls : urls;
-        const candidateProxies = error ? current.acceptedClashProxies ?? [] : clashProxies;
+        const hasCache = acceptedFresh(current, this.now());
+        const candidateUrls = error ? (hasCache ? current.acceptedUrls : []) : urls;
+        const candidateProxies = error ? (hasCache ? current.acceptedClashProxies ?? [] : []) : clashProxies;
         const nodeCount = candidateUrls.length + candidateProxies.length;
         const attempt: ExternalSource = { ...summary(current), lastAttemptAt, error, skipReasons, skippedCount: skipReasons.reduce((n, item) => n + item.count, 0),
           nodeCount, usedCache: Boolean(error && nodeCount),
           status: !error ? 'success' : nodeCount ? 'cached' : 'failed' };
         if (!current.lastAttemptAt || current.lastAttemptAt <= lastAttemptAt) Object.assign(current, attempt);
         attempts.set(current.revision, { urls: candidateUrls, clashProxies: candidateProxies, source: attempt,
-          read: { id: current.id, revision: current.revision, attemptedAt: lastAttemptAt, ...(!error ? { freshUrls: urls, freshClashProxies: clashProxies } : {}) } });
+          read: { id: current.id, revision: current.revision, attemptedAt: lastAttemptAt, ...(attempt.usedCache && { usedCache: true }), ...(!error ? { freshUrls: urls, freshClashProxies: clashProxies } : {}) } });
       });
     }
     const current = await this.read();
@@ -144,8 +343,10 @@ export class ExternalSourceService {
       const s = attempt.source;
       reads.push(attempt.read);
       const owner = { nodeId: `external:${item.revision}`, externalSourceId: s.id, location: '', kernel: 'external' } as const;
-      for (const url of attempt.urls) sources.push({ ...owner, url });
-      for (const clashProxy of attempt.clashProxies) sources.push({ ...owner, url: '', clashProxy });
+      for (const line of identifyLines(lineCandidates(attempt.urls, attempt.clashProxies), item.lines ?? [])) {
+        const id = line.previous?.id;
+        sources.push({ ...owner, ...(id && { lineId: id }), ...(line.url ? { url: line.url } : { url: '', clashProxy: line.proxy }) });
+      }
       if (s.error) errors.push(`来源 ${s.name}：${s.error}${s.usedCache ? '，已使用缓存' : ''}`);
       if (s.skippedCount) errors.push(`来源 ${s.name} 已跳过 ${s.skippedCount} 项：${s.skipReasons.map(x => `${x.reason} (${x.count})`).join('、')}`);
       return s;

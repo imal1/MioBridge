@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "cd packages/frontend && bun run dev",
     "build": "cd packages/frontend && bun run build",
-    "typecheck": "cd packages/frontend && bunx tsc --noEmit",
+    "typecheck": "bun run core:build && cd packages/frontend && bunx tsc --noEmit",
     "core:build": "bun run --cwd packages/core build",
     "core:test": "bun run --cwd packages/core test",
     "core:typecheck": "bun run --cwd packages/core typecheck",

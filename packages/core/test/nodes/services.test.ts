@@ -64,7 +64,7 @@ describe('node core services', () => {
       return new Response(JSON.stringify({ data: { kernels, sources: [{ kernel: 'xray', url: 'vless://id@example.com:443' }] } }), { status: 200 });
     }) as typeof fetch });
     const result = await new NodeAggregationService(repository, client).collectRemoteNodeSources();
-    expect(result.sources).toEqual([{ kernel: 'xray', url: 'vless://id@example.com:443', nodeId: 'node-a', location: 'HK' }]);
+    expect(result.sources).toEqual([{ kernel: 'xray', url: 'vless://id@example.com:443', nodeId: 'node-a', nodeName: 'A', location: 'HK' }]);
     expect(result.errors).toEqual(['节点 Bad (bad): offline']);
     expect(JSON.stringify(result)).not.toContain('dont-print-me');
   });

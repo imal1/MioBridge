@@ -134,7 +134,7 @@ it('replaces legacy URL caches with native proxies only after publication and cl
   const key = 'external-subscriptions/sources.json';
   const [legacy] = JSON.parse((await state.get(key))!);
   delete legacy.acceptedClashProxies;
-  await state.set(key, JSON.stringify([{ ...legacy, acceptedUrls: [proxy] }]));
+  await state.set(key, JSON.stringify([{ ...legacy, acceptedUrls: [proxy], lastSuccessAt: new Date().toISOString() }]));
   const node = { type: 'http', name: 'HTTP', server: 'remote.example', port: 1080, password: secret, headers: { Authorization: secret } };
   reply.mockResolvedValueOnce(JSON.stringify({ proxies: [node] }));
   const native = await open().collect();
@@ -212,4 +212,76 @@ it('uses the selected IP for the socket, retains HTTP Host and rejects oversized
     expect(await fetch('/')).toBe(`fixture.invalid:${address.port}`);
     await expect(fetch('/large')).rejects.toThrow('4 MiB');
   } finally { server.close(); await once(server, 'close'); }
+});
+
+it('refreshes the external line catalog without publishing and retains IDs on unambiguous credential rotation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-lines-')); roots.push(root);
+  const state = new FileStateStore(createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: root } }));
+  let feed = 'trojan://first-secret@one.example:443#Same\ntrojan://second-secret@two.example:443#Same';
+  const service = new ExternalSourceService(state, async () => feed, () => new Date('2026-08-01'), async entries =>
+    new Map(entries.map(({ id, proxy }) => [id, proxy.server === 'one.example' ? 'reachable' : 'unreachable'])));
+  const source = await service.create({ name: 'feed', url: upstream });
+  const first = await service.refresh(source.id);
+  expect(first?.lines.map(line => [line.name, line.health])).toEqual([['Same', 'reachable'], ['Same', 'unreachable']]);
+  const id = first!.lines[0]!.id;
+  expect(new Set(first!.lines.map(line => line.id)).size).toBe(2);
+  expect(JSON.stringify(first)).not.toContain('secret');
+  expect(await state.get('artifact-state/last-update.json')).toBeNull();
+  feed = 'trojan://new-secret@one.example:443#Renamed';
+  const next = await service.refresh(source.id);
+  expect(next?.lines).toEqual([expect.objectContaining({ id, name: 'Renamed', health: 'reachable' })]);
+  expect(await service.confirmedRemovedLineIds()).toContain(first!.lines[1]!.id);
+  expect((await service.collect()).sources[0]).toMatchObject({ lineId: id, url: feed });
+  feed = 'not a feed';
+  expect((await service.refresh(source.id))?.source.status).toBe('failed');
+  expect((await service.catalog())[0]?.id).toBe(id);
+});
+
+it('uses only selected published lines for 72 hours and explicit refresh does not extend the fallback', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-source-expiry-')); roots.push(root);
+  const state = new FileStateStore(createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: root } }));
+  const start = Date.parse('2026-09-01T00:00:00Z');
+  const hour = 3_600_000;
+  let now = start;
+  const fetch = vi.fn(async () => [proxy, 'trojan://pass@other.example:443#Other'].join('\n'));
+  const open = () => new ExternalSourceService(state, fetch, () => new Date(now));
+  const source = await open().create({ name: 'Upstream', url: upstream });
+  const first = await open().refresh(source.id);
+  const fresh = await open().collect();
+  await open().publishIfActive([], async () => {}, fresh.reads, [first!.lines[0]!.id]);
+  now += 48 * hour;
+  await open().refresh(source.id);
+  fetch.mockRejectedValue(new Error());
+  now = start + 72 * hour;
+  const boundary = await open().collect();
+  expect(boundary.sources).toEqual([expect.objectContaining({ url: proxy })]);
+  now += 1;
+  const publish = vi.fn(async () => {});
+  await expect(open().publishIfActive([], publish, boundary.reads)).rejects.toThrow('72 小时');
+  expect(publish).not.toHaveBeenCalled();
+  const expired = await open().collect();
+  expect(expired.sources).toEqual([]);
+  expect(expired.externalSources[0]).toMatchObject({ status: 'failed', usedCache: false });
+});
+
+it('persists pasted links, rejects invalid replacements, and keeps deleted IDs across restart without retaining credentials', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-paste-')); roots.push(root);
+  const state = new FileStateStore(createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: root } }));
+  const fetch = vi.fn(async () => { throw new Error('unexpected network'); });
+  const open = () => new ExternalSourceService(state, fetch);
+  const content = 'trojan://paste-secret@one.example:443#First\ntrojan://paste-secret@two.example:443#Second';
+  const source = await open().create({ kind: 'paste', name: 'Batch', content });
+  const catalog = await open().catalog();
+  expect(catalog.map(line => line.health)).toEqual(['untested', 'untested']);
+  expect(JSON.stringify([source, catalog])).not.toContain('paste-secret');
+  await expect(open().update(source.id, { content: 'invalid' })).rejects.toThrow();
+  const keep = content.split('\n')[0]!;
+  await open().update(source.id, { content: keep.replace('paste-secret', 'second-secret') });
+  expect(await open().catalog()).toEqual([expect.objectContaining({ id: catalog[0]!.id })]);
+  expect((await open().collect()).sources).toMatchObject([{ lineId: catalog[0]!.id, url: keep.replace('paste-secret', 'second-secret') }]);
+  expect(await open().remove(source.id)).toBe(true);
+  expect(await open().confirmedRemovedLineIds()).toEqual(expect.arrayContaining(catalog.map(line => line.id)));
+  expect(await open().list()).toEqual([]);
+  expect(await state.get('external-subscriptions/sources.json')).not.toMatch(/paste-secret|second-secret/);
+  expect(fetch).not.toHaveBeenCalled();
 });

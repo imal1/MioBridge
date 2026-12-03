@@ -143,7 +143,7 @@ export class NodeAggregationService {
     // 会把旧域名和旧证书校验策略带进本次生成的订阅。
     const bind = (value: RemoteSourceCollection): RemoteSourceCollection => ({
       ...value,
-      sources: value.sources.map(({ proxy: _collectedWith, ...source }) => ({ ...source, location: node.location, ...(node.proxy ? { proxy: node.proxy } : {}) })),
+      sources: value.sources.map(({ proxy: _collectedWith, ...source }) => ({ ...source, nodeName: node.name, location: node.location, ...(node.proxy ? { proxy: node.proxy } : {}) })),
     });
     const cached = this.sourcesCache.get(node.id);
     if (!force && cached && this.now() - cached.at < 300_000) return bind(cached.value);

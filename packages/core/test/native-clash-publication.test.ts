@@ -11,7 +11,7 @@ const native = {
 const uri = 'trojan://uri-password@uri.example:8443#Pool';
 const localGroup = { name: 'Pool', type: 'select', proxies: ['DIRECT', '__MIOBRIDGE_NODES__'] };
 const publicFields = [
-  'id', 'name', 'enabled', 'maskedUrl', 'status', 'lastAttemptAt', 'lastSuccessAt', 'nodeCount',
+  'id', 'kind', 'name', 'enabled', 'maskedUrl', 'status', 'lastAttemptAt', 'lastSuccessAt', 'nodeCount',
   'usedCache', 'error', 'skippedCount', 'skipReasons',
 ].sort();
 
@@ -68,4 +68,23 @@ it('replaces a URI publication with only native proxies and restores their exact
   expect(cached).toMatchObject({ success: true, nodesCount: 1,
     externalSources: [{ status: 'cached', usedCache: true, nodeCount: 1, lastSuccessAt: acceptedAt }] });
   expect(YAML.parse((await restarted.getFileContent('clash.yaml')).toString()).proxies).toEqual([native]);
+});
+
+it('publishes only surviving lines with their rotated credential when the next fetch fails, including an unedited template', async () => {
+  const { artifacts, external, fetch } = await externalPublicationFixture();
+  const source = (await external.list())[0]!;
+  const old = 'trojan://old-pass@first.example:443#First';
+  const deleted = 'trojan://deleted-pass@second.example:443#Second';
+  fetch.mockResolvedValue([old, deleted].join('\n'));
+  await external.refresh(source.id);
+  await artifacts.updateSubscription();
+  fetch.mockResolvedValue(old.replace('old-pass', 'new-pass'));
+  await external.refresh(source.id);
+  fetch.mockRejectedValue(new Error('timeout'));
+  const collected = await external.collect();
+  expect(collected.externalSources[0]).toMatchObject({ status: 'cached', nodeCount: 1 });
+  await artifacts.updateSubscription();
+  const clash = YAML.parse((await artifacts.getFileContent('clash.yaml')).toString());
+  expect(clash.proxies).toMatchObject([{ server: 'first.example', password: 'new-pass' }]);
+  expect(JSON.stringify(clash)).not.toMatch(/old-pass|deleted-pass|second.example/);
 });

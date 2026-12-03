@@ -1,3 +1,4 @@
+import type { TemplateEditor } from '../config/templateEditor.js';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,7 +37,7 @@ interface ClashRenderer {
 }
 export interface ClashConverter extends ClashRenderer {
   checkHealth(): Promise<boolean>;
-  prepareTemplate?(): Promise<ClashRenderer & { reservedNames: readonly string[] }>;
+  prepareTemplate?(source?: string): Promise<ClashRenderer & { reservedNames: readonly string[] }>;
 }
 export interface UpdateResult {
   externalSources?: ExternalSource[];
@@ -49,6 +50,7 @@ export interface ArtifactServiceOptions {
   readonly local: LocalSourceCollector;
   readonly remote: RemoteSourceCollector;
   readonly external?: ExternalSourceService;
+  readonly templateEditor?: TemplateEditor;
   /** 本机节点档案的订阅出口设置；本机内核来源不经过 Agent，需要单独查询。 */
   readonly localNodeProxy?: () => Promise<NodeProxyConfig | undefined>;
   readonly clash: ClashConverter;
@@ -104,25 +106,39 @@ export class ArtifactService {
       .map(directory => mkdir(directory, { recursive: true })));
   }
 
-  async preflight(): Promise<SubscriptionPreflight> {
+  private async collectManaged(warnings: string[]): Promise<CollectedProxySource[]> {
     const collected: CollectedProxySource[] = [];
-    const warnings: string[] = [];
     await this.collectLocal(collected, warnings);
     await this.collectRemote(collected, warnings);
+    return collected;
+  }
+
+  async managedSources(): Promise<CollectedProxySource[]> {
+    const warnings: string[] = [];
+    return this.extract(await this.collectManaged(warnings), warnings);
+  }
+
+  async preflight(): Promise<SubscriptionPreflight> {
+    const warnings: string[] = [];
+    const collected = await this.collectManaged(warnings);
     const external = await this.options.external?.collect();
     const candidates = this.extract(collected, warnings).concat(external?.sources ?? []);
     for (const warning of external?.errors ?? []) warnings.push(warning);
-    const { sources, blockingErrors } = mergeSubscriptionSources(candidates, warnings);
+    const { sources, blockingErrors: mergeErrors } = mergeSubscriptionSources(candidates, warnings);
     const externalSources = external?.externalSources ?? [];
     const enabled = externalSources.filter(source => source.enabled);
-    if (!sources.length) blockingErrors.push('零个可读代理来源');
+    const plan = await this.options.templateEditor?.publication(candidates);
+    const blockingErrors = plan ? [] : mergeErrors;
+    const count = plan?.sources.length ?? sources.length;
+    const intentionalEmpty = plan && (plan.knownCandidates > 0 || (plan.removedIds.size > 0 && !warnings.length));
+    if (!count && !intentionalEmpty) blockingErrors.push('零个可读代理来源');
     return {
-      snapshot: { sources, errors: warnings, ...(external && enabled.length ? { candidates, externalReads: external.reads } : {}), externalSources },
+      snapshot: { sources, errors: warnings, ...(this.options.templateEditor || enabled.length ? { candidates } : {}), ...(external && enabled.length ? { externalReads: external.reads } : {}), externalSources },
       externalSources,
       sourcesSucceeded: collected.length + enabled.filter(source => source.status === 'success').length,
       ready: blockingErrors.length === 0,
       sourcesTotal: collected.length + enabled.length,
-      nodesEstimated: sources.length,
+      nodesEstimated: count,
       warnings,
       blockingErrors,
     };
@@ -149,10 +165,11 @@ export class ArtifactService {
     const candidates = snapshot.candidates ?? snapshot.sources;
     const activeCandidates = candidates.filter(isActiveExternal);
     const mixed = activeCandidates.some(source => source.kernel === 'external');
-    const template = mixed ? await this.options.clash.prepareTemplate?.().catch(() => {
+    const plan = await this.options.templateEditor?.publication(activeCandidates);
+    const template = mixed || plan ? await this.options.clash.prepareTemplate?.(plan?.document).catch(() => {
       throw new Error('外部订阅更新时 Clash 配置转换或校验失败，已保留现有产物');
     }) : undefined;
-    const { sources, blockingErrors } = candidates.some(source => source.kernel === 'external')
+    const { sources, blockingErrors } = plan ? { sources: plan.sources, blockingErrors: [] } : candidates.some(source => source.kernel === 'external')
       ? mergeSubscriptionSources(activeCandidates, warnings, template?.reservedNames) : { sources: snapshot.sources, blockingErrors: [] };
     if (blockingErrors.length) throw new Error(blockingErrors.join('；'));
     const previousRaw = await this.options.state?.get('artifact-state/sources.json');
@@ -168,7 +185,8 @@ export class ArtifactService {
         .map(url => ({ url, kernel: 'sing-box', nodeId: '__legacy__', location: '' }));
     }
     const active = await this.options.activeNodeIds?.();
-    const previous = previousSources.filter(source => source.kernel === 'external'
+    const removedIds = plan?.removedIds ?? new Set(await this.options.external?.confirmedRemovedLineIds());
+    const previous = previousSources.filter(source => !source.lineId || !removedIds.has(source.lineId)).filter(source => source.kernel === 'external'
       ? (source.externalSourceId ? activeOwners.has(source.externalSourceId) : legacyOwners.has(source.nodeId))
       : !active || source.nodeId === '__legacy__' || active.includes(source.nodeId));
     const names = (items: CollectedProxySource[], finalNames: boolean) => {
@@ -180,17 +198,18 @@ export class ArtifactService {
         } catch { return '代理节点'; }
       });
     };
-    const currentIdentities = new Set(sources.map(sourceIdentity));
-    const previousIdentities = new Set(previous.map(sourceIdentity));
+    const identity = (source: CollectedProxySource) => source.lineId ?? sourceIdentity(source);
+    const currentIdentities = new Set(sources.map(identity));
+    const previousIdentities = new Set(previous.map(identity));
     const previouslyMixed = previousSources.some(source => source.kernel === 'external');
     const diff = {
-      added: names(sources.filter(source => !previousIdentities.has(sourceIdentity(source))), mixed),
-      removed: names(previous.filter(source => !currentIdentities.has(sourceIdentity(source))), previouslyMixed),
+      added: names(sources.filter(source => !previousIdentities.has(identity(source))), mixed),
+      removed: names(previous.filter(source => !currentIdentities.has(identity(source))), previouslyMixed),
     };
     if (!input.force && sources.length < previous.length * (1 - (this.options.policy?.().nodeDropPercent ?? 30) / 100)) {
       throw new PublicationBlockedError(diff, previous.length, sources.length);
     }
-    if (sources.length === 0) throw new Error(`没有找到有效的代理URL。来源错误: ${warnings.join('; ') || '无可用节点源'}`);
+    if (sources.length === 0 && !(plan && (plan.knownCandidates > 0 || (plan.removedIds.size > 0 && !warnings.length)))) throw new Error(`没有找到有效的代理URL。来源错误: ${warnings.join('; ') || '无可用节点源'}`);
 
     await this.ensureDirectories();
     await input.onProgress?.('convert');
@@ -198,7 +217,7 @@ export class ArtifactService {
     try {
       if (!await this.options.clash.checkHealth()) warnings.push('mihomo 不可用：已生成 Clash 配置但跳过校验');
       const renderer = template ?? this.options.clash;
-      if (sources.some(source => source.clashProxy)) {
+      if (plan || sources.some(source => source.clashProxy)) {
         if (!renderer.convertToClashByProxies) throw new Error('当前转换器不支持 Clash 节点');
         const proxies = sources.map(source => {
           const proxy = source.clashProxy ?? MihomoAdapter.parseProxyUri(source.url);
@@ -230,7 +249,8 @@ export class ArtifactService {
     };
 
     if ((mixed || reads.length) && this.options.external) {
-      await this.options.external.publishIfActive(activeCandidates.filter(source => source.kernel === 'external').map(source => source.nodeId), publish, reads);
+      await this.options.external.publishIfActive(activeCandidates.filter(source => source.kernel === 'external').map(source => source.nodeId), publish, reads,
+        plan ? sources.flatMap(source => source.lineId ?? []) : undefined, plan?.legacyCatalogDefaults);
     } else await publish();
 
     await this.options.state?.set('artifact-state/sources.json', JSON.stringify(sources));
