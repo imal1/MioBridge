@@ -4,6 +4,11 @@ import path from 'node:path';
 
 export default defineConfig({
   plugins: [react()],
+  experimental: {
+    renderBuiltUrl(_filename, { hostType }) {
+      if (hostType === 'js') return { relative: true };
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),

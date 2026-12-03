@@ -1,4 +1,5 @@
 import { apiService } from '@/lib/api'
+import { withBasePath } from '@/lib/basePath'
 import { ConfirmOperation } from '@/components/shared/OperationDialog'
 import { DetailPanel } from '@/components/shared/DetailPanel'
 import { TextField } from '@/components/shared/EditorFields'
@@ -94,7 +95,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (response.status === 401) return expire();
       if (!response.ok) throw new Error();
       await check();
-      window.location.assign('/subscription');
+      window.location.assign(withBasePath('/subscription'));
     } catch { setMessage('开启订阅令牌失败，请重试。'); }
   }
 

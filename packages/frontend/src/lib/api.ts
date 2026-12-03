@@ -3,6 +3,7 @@ import ky, { HTTPError } from 'ky';
 import { KERNEL_TYPES, type ArtifactState, type ComponentDeployStatus, type ComponentState, type DeployComponent, type DeployOperation, type KernelDetection, type KernelType, type MetricsSnapshot, type MetricsSummary, type NodeConfig, type NodeKernelConfig, type NodeProxyConfig, type SshAuthMethod, type SubscriptionJob, type SubscriptionPolicy, type SubscriptionPreflight } from '@/lib/types';
 import type { ConfigFieldDefinition, ExternalCatalogLine, SubscriptionSource } from '@/lib/types';
 import type { FrontendConfig } from '@/lib/configApi';
+import { withBasePath } from '@/lib/basePath';
 
 export type DetectKernelsPayload =
   | { nodeId: string }
@@ -84,8 +85,8 @@ function createIdempotencyKey(): string {
 
 // 创建 ky 实例
 const apiClient = ky.create({
-  // Nested dashboard routes share the CLI server’s root-level API.
-  prefixUrl: '/',
+  // Nested dashboard routes share the CLI server’s base-path-aware API.
+  prefixUrl: withBasePath('/'),
   timeout: 30000,
   // React Query 统一负责重试（retry: 1）；ky 的 GET 重试若保留会与之叠加，
   // 让一次失败在 3 轮 ky 重试后才冒泡，拖慢内联错误卡出现。故置 0。
@@ -329,7 +330,7 @@ class ApiService {
   // 下载文件URL生成器
   getDownloadUrl(filename: string): string {
     // download=1 让服务端回 attachment；不带该参数的同一 URL 用于「打开」，走 inline。
-    return `/${filename}?download=1`;
+    return withBasePath(`/${filename.replace(/^\/+/, '')}?download=1`);
   }
 
   // 转换订阅内容为Clash配置
@@ -545,7 +546,7 @@ class ApiService {
   }
 
   manualAgentConfigUrl(nodeId: string): string {
-    return `/api/deployments/agent/manual-config?nodeId=${encodeURIComponent(nodeId)}`;
+    return withBasePath(`/api/deployments/agent/manual-config?nodeId=${encodeURIComponent(nodeId)}`);
   }
 
   async getComponentStates(nodeIds?: string[]): Promise<ApiResponse<{ states: ComponentState[]; updatedAt: string }>> {

@@ -2,6 +2,8 @@
 // 原生 EventSource 只会在“它自己断线重连”时补上该请求头，页面刷新后新建的连接
 // 一律从头订阅，无法续传，因此这里用 fetch + ReadableStream 自行解析 SSE 帧。
 
+import { withBasePath } from './basePath';
+
 export interface ServerSentMessage {
   id?: string;
   event: string;
@@ -32,7 +34,7 @@ function parseFrame(frame: string): ServerSentMessage | null {
 
 /** 订阅一个 SSE 端点，直到流结束或 signal 被中止。 */
 export async function streamServerEvents(url: string, options: StreamOptions): Promise<void> {
-  const response = await fetch(url, {
+  const response = await fetch(url.startsWith('/') ? withBasePath(url) : url, {
     headers: {
       Accept: 'text/event-stream',
       ...(options.lastEventId ? { 'Last-Event-ID': options.lastEventId } : {}),

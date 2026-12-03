@@ -2,6 +2,12 @@
 
 本文档记录 MioBridge 的重要变更。版本号遵循语义化版本规范。
 
+## [2.1.3] — 2026-12-03
+
+- 新增原生子路径反向代理（`X-Forwarded-Prefix` / Base Path）支持：来自本机回环反代的请求自动校验并应用前缀，向 HTML 注入 `<meta name="miobridge-base">`、重写 `/assets/` 与 `/favicon.svg` 路径并输出 `Vary: X-Forwarded-Prefix`，同时将登录会话 Cookie 限定在对应 `Path`（登出时同时清理子路径与根路径 Cookie）。
+- 前端统一接入 `getBasePath()` / `withBasePath()` 适配 React Router、API 客户端、SSE、健康检查、订阅地址、配置导出与 API 文档 URL 生成，并通过 Vite `renderBuiltUrl` 让懒加载 chunk 使用相对 `import.meta.url` 解析，兼容任意子路径和深层 SPA 路由。
+- 在 `README.md` 与 `README.zh-CN.md` 补充子路径 Nginx 反向代理推荐配置。
+
 ## [2.1.2] — 2026-12-03
 
 - 加固 Dashboard 静态托管防缓存策略：HTML 响应始终输出 `Cache-Control: no-cache, no-store, must-revalidate`、`Pragma: no-cache`、`Expires: 0` 与 `X-Accel-Expires: 0`，避免父目录名包含哈希时误判为不可变缓存；同时准确识别 Vite `assets/` 下 8 位 base64url 内容哈希资源并返回 `immutable` 缓存头。

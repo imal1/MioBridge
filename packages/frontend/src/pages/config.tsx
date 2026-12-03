@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CircleAlert, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiService } from '@/lib/api'
+import { withBasePath } from '@/lib/basePath'
 import { useConfigSchema, useEffectiveConfig, usePatchConfigValues, useRestoreConfig } from '@/lib/queries'
 import type { FrontendConfig } from '@/lib/configApi'
 import PageHeader from '@/components/shared/PageHeader'
@@ -173,7 +174,7 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
             <OperationAction size="sm" variant="outline" onClick={validate} disabled={validating || loading}>
               {validating && <LoaderCircle aria-hidden="true" className="animate-spin" />}校验草稿
             </OperationAction>
-            <ActionLink size="sm" variant="outline" href="/api/config/export" download>导出脱敏配置</ActionLink>
+            <ActionLink size="sm" variant="outline" href={withBasePath('/api/config/export')} download>导出脱敏配置</ActionLink>
             <ConfirmOperation trigger={<OperationAction size="sm" variant="outline" disabled={restoreConfigMutation.isPending}>恢复 last-good</OperationAction>} heading="恢复到上一次成功配置？" description="当前配置会保留为 pre-restore 备份。"
               confirmLabel="确认恢复" onConfirm={restore} />
           </div>
