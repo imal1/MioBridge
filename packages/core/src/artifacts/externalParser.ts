@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import YAML from 'yaml';
 import { MihomoAdapter, normalizeCertificateFingerprint, type ClashProxy } from '../kernels/mihomoAdapter.js';
 
-interface ParseResult { urls: string[]; clashProxies: ClashProxy[]; skipReasons: { reason: string; count: number }[] }
+interface ParseResult { empty?: true; urls: string[]; clashProxies: ClashProxy[]; skipReasons: { reason: string; count: number }[] }
 type Fields = Record<string, unknown>;
 const invalid = '节点格式无效';
 const unsupported = '节点参数暂不支持';
@@ -315,6 +315,7 @@ export function parseExternalSubscription(content: string): ParseResult {
       if (YAML.isMap(doc.contents)) {
         const proxies = doc.contents.get('proxies', true);
         if (!YAML.isSeq(proxies)) throw invalid;
+        if (!proxies.items.length) return { empty: true, urls, clashProxies, skipReasons: [] };
         for (const proxy of proxies.toJS(doc, { mapAsMap: true, maxAliasCount: 50 })) add(() => clashProxies.push(checkedClashProxy(proxy)));
       } else if (YAML.isScalar(doc.contents) && doc.contents.type === 'PLAIN' && lines.some(line => uriStart.test(line))) {
         for (const line of lines) add(() => urls.push(checkedUri(line)));

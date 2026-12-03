@@ -1,11 +1,10 @@
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { DetailPanel } from '@/components/shared/DetailPanel'
+import { TextField, ChoiceField } from '@/components/shared/EditorFields'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, Copy, Download, Funnel, LoaderCircle, Pause, Play } from 'lucide-react'
 import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { apiService, type LogsResult } from '@/lib/api'
@@ -109,52 +108,47 @@ export default function LogsPage() {
         description="控制面、Agent、部署与订阅任务日志统一查询。"
         actions={(
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" aria-pressed={autoRefresh} onClick={() => setAutoRefresh(v => !v)}>
+            <OperationAction size="sm" variant="outline" aria-pressed={autoRefresh} onClick={() => setAutoRefresh(v => !v)}>
               {autoRefresh ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{autoRefresh ? '暂停' : '自动刷新'}
-            </Button>
-            <Button size="sm" variant="outline" onClick={copyLogs} disabled={!logs?.lines.length}><Copy aria-hidden="true" />复制</Button>
-            <Button size="sm" variant="outline" onClick={exportLogs} disabled={!logs?.lines.length}><Download aria-hidden="true" />导出</Button>
+            </OperationAction>
+            <OperationAction size="sm" variant="outline" onClick={copyLogs} disabled={!logs?.lines.length}><Copy aria-hidden="true" />复制</OperationAction>
+            <OperationAction size="sm" variant="outline" onClick={exportLogs} disabled={!logs?.lines.length}><Download aria-hidden="true" />导出</OperationAction>
           </div>
         )}
       />
 
       {error && (
-        <Alert variant="destructive" className="mb-3">
-          <AlertTitle className="flex items-center gap-2"><CircleAlert aria-hidden="true" size={16} />日志读取失败</AlertTitle>
-          <AlertDescription id="logs-error">{error}</AlertDescription>
-        </Alert>
+        <OperationNotice variant="destructive" className="mb-3" heading={<><CircleAlert aria-hidden="true" size={16} />日志读取失败</>} descriptionId="logs-error">{error}</OperationNotice>
       )}
 
-      <Card className="mb-3">
-        <CardContent className="p-3">
+      <DetailPanel className="mb-3" contentClassName="p-3">
           <form aria-label="日志过滤" noValidate onSubmit={event => { event.preventDefault(); void loadLogs() }} className="flex flex-wrap items-center gap-2">
-            <Select aria-label="日志来源" value={source} onChange={event => setSource(event.target.value as LogSource)} className="w-auto max-w-full">
+            <ChoiceField hideLabel label="日志来源" value={source} onChange={event => setSource(event.target.value as LogSource)} className="w-auto max-w-full">
               {SOURCES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-            </Select>
+            </ChoiceField>
             {source === 'agent' && (
-              <Select aria-label="节点" required aria-invalid={invalidField === 'node' && !nodeId} aria-describedby={invalidField === 'node' && !nodeId ? 'logs-error' : undefined}
+              <ChoiceField hideLabel label="节点" required aria-invalid={invalidField === 'node' && !nodeId} aria-describedby={invalidField === 'node' && !nodeId ? 'logs-error' : undefined}
                 value={nodeId} onChange={event => setNodeId(event.target.value)} className="w-auto max-w-full">
                 <option value="">选择节点</option>
                 {nodes.map(n => <option key={n.nodeId} value={n.nodeId}>{n.name} · {n.location || n.nodeId}</option>)}
-              </Select>
+              </ChoiceField>
             )}
             {taskRequired && (
-              <Input aria-label="任务 ID" required aria-invalid={invalidField === 'task' && !taskId.trim()} aria-describedby={invalidField === 'task' && !taskId.trim() ? 'logs-error' : undefined}
+              <TextField hideLabel label="任务 ID" required aria-invalid={invalidField === 'task' && !taskId.trim()} aria-describedby={invalidField === 'task' && !taskId.trim() ? 'logs-error' : undefined}
                 value={taskId} onChange={event => setTaskId(event.target.value)} placeholder={source === 'deployment' ? '部署 taskId' : '订阅 jobId'} autoComplete="off" className="w-full sm:w-44" />
             )}
-            <Select aria-label="组件" value={component} onChange={event => setComponent(event.target.value)} className="w-auto max-w-full">
+            <ChoiceField hideLabel label="组件" value={component} onChange={event => setComponent(event.target.value)} className="w-auto max-w-full">
               {COMPONENTS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-            </Select>
-            <Select aria-label="日志级别" value={level} onChange={event => setLevel(event.target.value)} className="w-auto max-w-full">
+            </ChoiceField>
+            <ChoiceField hideLabel label="日志级别" value={level} onChange={event => setLevel(event.target.value)} className="w-auto max-w-full">
               {LEVELS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
-            </Select>
-            <Input aria-label="关键词" value={query} onChange={event => setQuery(event.target.value)} placeholder="关键词：错误、接口路径或消息内容…" autoComplete="off" className="flex-[1_1_14rem]" />
-            <Button type="submit" size="sm" disabled={loading}>
+            </ChoiceField>
+            <TextField hideLabel label="关键词" value={query} onChange={event => setQuery(event.target.value)} placeholder="关键词：错误、接口路径或消息内容…" autoComplete="off" className="flex-[1_1_14rem]" />
+            <OperationAction type="submit" size="sm" disabled={loading}>
               {loading ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Funnel aria-hidden="true" />}应用过滤
-            </Button>
+            </OperationAction>
           </form>
-        </CardContent>
-      </Card>
+        </DetailPanel>
 
       <figure aria-busy={loading} className="min-w-0 space-y-2">
         <figcaption className="break-words font-mono text-xs text-muted-foreground">{meta}</figcaption>

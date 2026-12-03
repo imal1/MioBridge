@@ -1,6 +1,6 @@
 {
   "name": "miobridge",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "MioBridge — sing-box to Clash subscription converter powered by mihomo, supporting vless/vmess/trojan/hysteria2/tuic",
   "private": true,
   "packageManager": "bun@1.4.5",
@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "cd packages/frontend && bun run dev",
     "build": "cd packages/frontend && bun run build",
-    "typecheck": "cd packages/frontend && bunx tsc --noEmit",
+    "typecheck": "bun run core:build && cd packages/frontend && bunx tsc --noEmit",
     "core:build": "bun run --cwd packages/core build",
     "core:test": "bun run --cwd packages/core test",
     "core:typecheck": "bun run --cwd packages/core typecheck",

@@ -278,7 +278,16 @@ test.describe('E11 · 订阅历史、恢复与重试', () => {
 
 test.describe('E12 · 正式订阅文件', () => {
   test('启用令牌后仅分发 Clash 配置，支持验证、预览、复制 URL 和下载', async ({ page, request }) => {
-    expect((await request.post('/api/auth/subscription')).ok()).toBe(true);
+    await page.goto('/manage');
+    const enable = page.getByRole('button', { name: '开启订阅令牌', exact: true });
+    await enable.click();
+    const confirmation = page.getByRole('dialog', { name: '开启订阅令牌？' });
+    await confirmation.getByRole('button', { name: '取消' }).click();
+    await expect(enable).toBeFocused();
+    expect((await (await request.get('/api/auth/session')).json()).subscriptionRequired).toBe(false);
+    await enable.click();
+    await confirmation.getByRole('button', { name: '确认开启' }).click();
+    await expect(page).toHaveURL(/\/subscription$/);
     const session = await (await request.get('/api/auth/session')).json();
     expect(session.subscriptionRequired).toBe(true);
     await grantClipboard(page);

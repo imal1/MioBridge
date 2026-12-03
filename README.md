@@ -27,6 +27,16 @@ not clone or build the source tree. Runtime files live under
 
 On the server, run `miobridge auth init` and enter the administrator username and password at the prompts. Open the Dashboard over HTTPS and sign in with that account. For an existing token-only installation, run `miobridge upgrade` first. Keep any Nginx Basic Auth in place until you have signed in and opened a protected page. [Upgrade and proxy cutover](docs/CLI.md#upgrading-a-dashboard-behind-nginx)
 
+## Dashboard 模板与外部线路
+
+在 Dashboard 的「管理 → 外部订阅源」添加上游 URL 或粘贴一批节点链接，点击「刷新线路」。刷新只更新该来源的线路清单与检测状态。主控通过每条可检测的线路访问固定测试地址，预期 HTTP 204；无法执行检测时显示「未检测」。同名线路可分别勾选。上游仅轮换密码或 UUID 时保留已有选择，确认删除的线路从清单和组成员中移除。上游只返回部分可解析内容时，页面显示原因，并保留上次有效清单。
+
+「管理 → 订阅模板」读取已有的受管服务器采集快照和外部源清单。按来源或单条勾选线路，从已选线路中设置策略组成员，再选择规则包和目标。规则包的「查看内容」显示具体规则。单条例外优先，兜底规则最后匹配。实测连通的外部线路默认勾选，手动选择会跨刷新保留；点击「恢复自动」可重新跟随检测结果。重置策略组会用系统预置覆盖当前全部组，保存后生效。空组会原样保留；mihomo 客户端可显示内核自带的占位项 `COMPATIBLE`。
+
+打开页面和「校验并预览」均只读。点击「保存模板」时，主控以服务器最新的 `template.user.yaml` 为底稿；文件缺失或 YAML 无效时才使用系统模板。页面只维护节点、策略组和规则，保留 DNS 等其他字段及其缺省状态。「保存并更新订阅」保存后立即创建生成任务；生成失败时客户端仍可使用上一份成功发布的订阅。
+
+外部源抓取限时 10 秒。失败时只复用最近成功发布且在 72 小时内的该源线路。
+
 ## CLI
 
 ```bash

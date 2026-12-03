@@ -57,7 +57,7 @@ export default defineConfig({
     },
     {
       name: 'mobile-chromium',
-      testMatch: /(?:responsive|subscription-journeys|password-auth)\.spec\.ts/,
+      testMatch: /(?:responsive|subscription-journeys|password-auth|template-editor)\.spec\.ts/,
       use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, ...(systemChrome ? { channel: 'chrome' as const } : {}) },
     },
   ],

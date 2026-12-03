@@ -1,13 +1,12 @@
-import { Button } from '@/components/ui/button'
-import { Alert } from '@/components/ui/alert'
-import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogHeader, DialogDescription, DialogFooter, DialogClose } from '@/components/ui/dialog'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { RecordTable } from '@/components/shared/RecordTable'
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { ConfirmOperation } from '@/components/shared/OperationDialog'
+import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { StatusPill } from '@/components/shared/Compact'
 import { errorMessage as message } from '@/lib/errorMessage';
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { CircleAlert, CircleCheck, CirclePlay } from 'lucide-react'
-import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { streamServerEvents } from '@/lib/sse'
 import {
@@ -107,6 +106,15 @@ export default function SubscriptionPage() {
     } catch (caught) { const d = caught instanceof Error ? caught.message : '无法按原输入重试'; setError(d); toast.error('任务重试失败', { description: d }) }
   }, [retryJob])
 
+  async function forcePublish() {
+    try {
+      const response = await startJob.mutateAsync({ force: true })
+      if (!response.success) throw new Error(message(response.error, '强制发布失败'))
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '强制发布失败')
+    }
+  }
+
   const policy = policyQuery.data
   // ---- health checks ----
   const allExist = artifacts.length > 0 && artifacts.every(a => a.exists)
@@ -127,7 +135,7 @@ export default function SubscriptionPage() {
         title="订阅生成"
         description="检查来源、生成订阅并查看任务历史。"
         actions={(
-          <Button size="sm" onClick={generate} disabled={loading || !preflight?.ready || activeJobs.length > 0}>
+          <OperationAction size="sm" onClick={generate} disabled={loading || !preflight?.ready || activeJobs.length > 0}>
             {/* 按钮被 preflight.ready 把着，预检没回来之前它是禁用的。标签必须说明原因，
                 否则用户只会看到一个「创建生成任务」按钮点了没反应。 */}
             <CirclePlay size={15} />
@@ -137,28 +145,28 @@ export default function SubscriptionPage() {
               : preflightQuery.isError ? '预检失败'
               : !preflight?.ready ? '预检未通过'
               : '创建生成任务'}
-          </Button>
+          </OperationAction>
         )}
       />
 
       {error ? (
-        <Alert variant="destructive" className="mb-3">
+        <OperationNotice variant="destructive" className="mb-3">
           <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div><p className="font-semibold">订阅任务失败</p><p className="text-xs">{error}</p></div>
-        </Alert>
+        </OperationNotice>
       ) : null}
-      {preflightQuery.isError && <Alert variant="destructive">{message(preflightQuery.error, '预检失败')}</Alert>}
+      {preflightQuery.isError && <OperationNotice variant="destructive">{message(preflightQuery.error, '预检失败')}</OperationNotice>}
       {streamBroken ? (
-        <Alert variant="destructive" className="mb-3">
+        <OperationNotice variant="destructive" className="mb-3">
           <CircleAlert className="size-5 shrink-0" />
           <div className="flex flex-wrap items-center gap-3"><span className="text-xs">进度连接中断；任务仍在服务端执行。</span>
-            <Button size="sm" variant="outline" onClick={() => { setStreamBroken(false); setStreamAttempt(v => v + 1); refresh().catch(() => {}) }}>重新连接</Button>
+            <OperationAction size="sm" variant="outline" onClick={() => { setStreamBroken(false); setStreamAttempt(v => v + 1); refresh().catch(() => {}) }}>重新连接</OperationAction>
           </div>
-        </Alert>
+        </OperationNotice>
       ) : null}
 
       {preflight ? (
-        <Alert variant={preflight.ready ? "default" : "destructive"} role="status" className="mb-3">
+        <OperationNotice variant={preflight.ready ? "default" : "destructive"} role="status" className="mb-3">
           <PreflightIcon size={17} style={{ color: preflight.ready ? 'var(--primary)' : 'var(--danger)' }} />
           <p style={{ margin: 0, fontSize: 12.5 }}>
             <strong>{preflight.ready ? '生成前检查通过' : '生成被阻断'}</strong>{' — '}
@@ -166,7 +174,7 @@ export default function SubscriptionPage() {
               ? `预计从 ${preflight.sourcesTotal} 个来源生成约 ${preflight.nodesEstimated} 个节点；管线：采集 → mihomo 转换 → 验证 → 原子发布 → 备份。`
               : preflight.blockingErrors.join('；')}
           </p>
-        </Alert>
+        </OperationNotice>
       ) : null}
 
       <section className="grid grid-cols-1 items-start gap-[14px] lg:[grid-template-columns:minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -193,49 +201,32 @@ export default function SubscriptionPage() {
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>任务历史</h2>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>刷新与服务重启后可恢复；失败任务支持按原输入重试。</p>
             </div>
-            <Table aria-label="任务历史" className="min-w-0 @max-lg:block">
-              <TableHeader className="@max-lg:sr-only"><TableRow><TableHead>生成记录</TableHead><TableHead>步骤</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
-              <TableBody className="@max-lg:block">
-                {jobs.map(job => {
+            <RecordTable label="任务历史" className="min-w-0 @max-lg:block" headings={['生成记录', '步骤', '状态', '操作']} headerClassName="@max-lg:sr-only" bodyClassName="@max-lg:block"
+            records={jobs} rowKey={job => job.id} rowClassName="@max-lg:grid @max-lg:grid-cols-[minmax(0,1fr)_auto]"
+            error={jobsQuery.isError && <OperationNotice variant="destructive">{message(jobsQuery.error, '任务历史加载失败')} <OperationAction size="sm" variant="outline" onClick={() => void jobsQuery.refetch()}>重试</OperationAction></OperationNotice>}
+            empty={jobsQuery.isPending ? '正在加载任务历史…' : '尚无订阅生成记录。'}>
+            {job => {
                   const tone = jobTone(job)
-                  return (
-                    <TableRow key={job.id} className="@max-lg:grid @max-lg:grid-cols-[minmax(0,1fr)_auto]">
-                      <TableCell className="col-span-full" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
+                  return (<>
+                      <td className="col-span-full" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
                         <span style={{ fontWeight: 600, fontSize: 12.5 }}>{job.nodesGenerated} 个节点</span><br />
                         <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{new Date(job.createdAt).toLocaleString('zh-CN')} · 来源 {job.sourcesSucceeded}/{job.sourcesTotal}</span>
-                      </TableCell>
-                      <TableCell className="[overflow-wrap:anywhere]" style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{STEP_LABELS[job.step]} · {job.message}{job.diff && <details><summary>查看差异</summary><p>新增：{job.diff.added.join('、') || '无'}</p><p>删除：{job.diff.removed.join('、') || '无'}</p></details>}</TableCell>
-                      <TableCell style={{ padding: '9px 10px', borderTop: '1px solid var(--border)' }}>
+                      </td>
+                      <td className="[overflow-wrap:anywhere]" style={{ padding: '9px 10px', borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--muted-foreground)' }}>{STEP_LABELS[job.step]} · {job.message}{job.diff && <details><summary>查看差异</summary><p>新增：{job.diff.added.join('、') || '无'}</p><p>删除：{job.diff.removed.join('、') || '无'}</p></details>}</td>
+                      <td style={{ padding: '9px 10px', borderTop: '1px solid var(--border)' }}>
                         <StatusPill tone={tone}>{jobStatusText(job)}</StatusPill>
-                      </TableCell>
-                      <TableCell className="col-span-full" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
+                      </td>
+                      <td className="col-span-full" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)' }}>
                         <span className="flex flex-wrap gap-1.5 @lg:justify-end">
-                          {job.status === 'blocked' && <Dialog>
-                            <DialogTrigger asChild><Button size="sm" variant="outline">强制发布</Button></DialogTrigger>
-                            <DialogContent><DialogHeader><DialogTitle>强制发布订阅？</DialogTitle><DialogDescription>强制发布可能移除客户端中的代理节点，请确认已查看差异。</DialogDescription></DialogHeader>
-                              <DialogFooter><DialogClose asChild><Button variant="outline">取消</Button></DialogClose>
-                                <DialogClose asChild><Button variant="destructive" onClick={async () => {
-                            try {
-                              const response = await fetch('/api/subscription-jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) })
-                              if (!response.ok) throw new Error('强制发布失败')
-                              await jobsQuery.refetch()
-                            } catch (error) { toast.error(error instanceof Error ? error.message : '强制发布失败') }
-                          }}>确认发布</Button></DialogClose>
-                              </DialogFooter>
-                            </DialogContent>
-                          </Dialog>}
-                          {job.status === 'failed' || job.status === 'partial' ? <Button size="sm" variant="outline" onClick={() => retry(job)}>重试</Button> : null}
-                          <Button asChild size="sm" variant="outline"><Link to={`/logs?source=subscription&task=${encodeURIComponent(job.id)}`}>日志</Link></Button>
+                          {job.status === 'blocked' && <ConfirmOperation trigger={<OperationAction size="sm" variant="outline">强制发布</OperationAction>} heading="强制发布订阅？" description="强制发布可能移除客户端中的代理节点，请确认已查看差异。"
+                            confirmLabel="确认发布" onConfirm={forcePublish} />}
+                          {job.status === 'failed' || job.status === 'partial' ? <OperationAction size="sm" variant="outline" onClick={() => retry(job)}>重试</OperationAction> : null}
+                          <ActionLink size="sm" variant="outline" to={`/logs?source=subscription&task=${encodeURIComponent(job.id)}`}>日志</ActionLink>
                         </span>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-                {jobs.length === 0 ? <TableRow><TableCell colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>
-                  {jobsQuery.isPending ? '正在加载任务历史…' : jobsQuery.isError ? <Alert variant="destructive">{message(jobsQuery.error, '任务历史加载失败')} <Button size="sm" variant="outline" onClick={() => void jobsQuery.refetch()}>重试</Button></Alert> : '尚无订阅生成记录。'}
-                </TableCell></TableRow> : null}
-              </TableBody>
-            </Table>
+                      </td>
+                    </>)
+            }}
+          </RecordTable>
           </div>
         </div>
 
@@ -258,7 +249,7 @@ export default function SubscriptionPage() {
               {sourceNodes.length === 0 ? (
                 <div style={{ padding: 20, textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--muted-foreground)' }}>没有来源节点。</p>
-                  <Button asChild size="sm" className="mt-2"><Link to="/nodes?intent=add">添加节点</Link></Button>
+                  <ActionLink size="sm" className="mt-2" to="/nodes?intent=add">添加节点</ActionLink>
                 </div>
               ) : null}
             </div>

@@ -1,6 +1,7 @@
+import type { TemplateDraft, TemplateEditorView } from '@/lib/templateTypes';
 import ky, { HTTPError } from 'ky';
 import { KERNEL_TYPES, type ArtifactState, type ComponentDeployStatus, type ComponentState, type DeployComponent, type DeployOperation, type KernelDetection, type KernelType, type MetricsSnapshot, type MetricsSummary, type NodeConfig, type NodeKernelConfig, type NodeProxyConfig, type SshAuthMethod, type SubscriptionJob, type SubscriptionPolicy, type SubscriptionPreflight } from '@/lib/types';
-import type { SubscriptionSource } from '@/lib/types';
+import type { ConfigFieldDefinition, ExternalCatalogLine, SubscriptionSource } from '@/lib/types';
 import type { FrontendConfig } from '@/lib/configApi';
 
 export type DetectKernelsPayload =
@@ -190,6 +191,23 @@ export class ApiError extends Error {
 }
 
 class ApiService {
+  // Session endpoints return bare HTTP statuses, including expected login and rate-limit responses.
+  authSession() {
+    return apiClient.get('api/auth/session', { cache: 'no-store', throwHttpErrors: false })
+  }
+
+  login(username: FormDataEntryValue | null, password: FormDataEntryValue | null) {
+    return apiClient.post('api/auth/login', { json: { username, password }, throwHttpErrors: false })
+  }
+
+  logout() {
+    return apiClient.post('api/auth/logout', { throwHttpErrors: false })
+  }
+
+  protectSubscription() {
+    return apiClient.post('api/auth/subscription', { throwHttpErrors: false })
+  }
+
   // 处理 API 错误
   private async handleError(error: unknown): Promise<never> {
     if (error instanceof HTTPError) {
@@ -542,12 +560,22 @@ class ApiService {
     catch (error) { return this.handleError(error); }
   }
 
-  async createSubscriptionSource(source: { name: string; url: string }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
+  async getSubscriptionSourceLines(id: string): Promise<ApiResponse<{ lines: ExternalCatalogLine[] }>> {
+    try { return await apiClient.get(`api/subscription-sources/${encodeURIComponent(id)}/lines`).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async refreshSubscriptionSource(id: string): Promise<ApiResponse<{ source: SubscriptionSource; lines: ExternalCatalogLine[] }>> {
+    try { return await apiClient.post(`api/subscription-sources/${encodeURIComponent(id)}/refresh`, { timeout: false }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async createSubscriptionSource(source: { name: string; url: string } | { name: string; kind: 'paste'; content: string }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
     try { return await apiClient.post('api/subscription-sources', { json: source }).json(); }
     catch (error) { return this.handleError(error); }
   }
 
-  async updateSubscriptionSource(id: string, patch: { name?: string; url?: string; enabled?: boolean }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
+  async updateSubscriptionSource(id: string, patch: { name?: string; url?: string; content?: string; enabled?: boolean }): Promise<ApiResponse<{ source: SubscriptionSource }>> {
     try { return await apiClient.patch(`api/subscription-sources/${encodeURIComponent(id)}`, { json: patch }).json(); }
     catch (error) { return this.handleError(error); }
   }
@@ -562,9 +590,12 @@ class ApiService {
     catch (error) { return this.handleError(error); }
   }
 
-  async startSubscriptionJob(): Promise<ApiResponse<{ jobId: string }>> {
+  async startSubscriptionJob(options?: { force: true }): Promise<ApiResponse<{ jobId: string }>> {
     try {
-      return await apiClient.post('api/subscription-jobs', { headers: { 'Idempotency-Key': createIdempotencyKey() } }).json<ApiResponse<{ jobId: string }>>();
+      return await apiClient.post('api/subscription-jobs', {
+        headers: { 'Idempotency-Key': createIdempotencyKey() },
+        json: options,
+      }).json<ApiResponse<{ jobId: string }>>();
     } catch (error) { return this.handleError(error); }
   }
 
@@ -608,7 +639,22 @@ class ApiService {
     catch (error) { return this.handleError(error); }
   }
 
-  async getConfigSchema(): Promise<ApiResponse<{ fields: Array<{ path: string; type: string; restartRequired: boolean; minimum?: number; maximum?: number; allowed?: string[] }> }>> {
+  async readTemplate(): Promise<ApiResponse<TemplateEditorView>> {
+    try { return await apiClient.get('api/template').json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async previewTemplate(draft: TemplateDraft): Promise<ApiResponse<TemplateEditorView>> {
+    try { return await apiClient.post('api/template/preview', { json: draft, timeout: false }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async saveTemplate(draft: TemplateDraft): Promise<ApiResponse<TemplateEditorView>> {
+    try { return await apiClient.put('api/template', { json: draft, timeout: false, retry: 0 }).json(); }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async getConfigSchema(): Promise<ApiResponse<{ fields: ConfigFieldDefinition[] }>> {
     try { return await apiClient.get('api/config/schema').json(); }
     catch (error) { return this.handleError(error); }
   }

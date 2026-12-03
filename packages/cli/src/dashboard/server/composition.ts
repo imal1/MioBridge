@@ -6,7 +6,7 @@ export type { DashboardRouteRegistrar } from './http.js';
 /** Public core surface available to dashboard HTTP routes. */
 export type DashboardCorePort = Pick<
   MioBridgeCore,
-  'getStatus' | 'updateSubscription' | 'preflightSubscription' | 'artifacts' | 'externalSources' | 'config' | 'state'
+  'getStatus' | 'updateSubscription' | 'preflightSubscription' | 'artifacts' | 'externalSources' | 'templateEditor' | 'config' | 'state'
     | 'getConfigPath' | 'getEffectiveConfig' | 'getConfigValue' | 'setConfigValue' | 'setConfigValues'
     | 'restoreLastGoodConfig' | 'validateConfig' | 'getLocalLogs' | 'getMetricsSnapshot'
 >;

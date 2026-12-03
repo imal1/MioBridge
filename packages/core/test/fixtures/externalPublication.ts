@@ -17,7 +17,8 @@ export async function externalPublicationFixture(managedUrls: string[] = []) {
   let time = 0;
   const open = () => {
     const state = new FileStateStore(paths);
-    const external = new ExternalSourceService(state, fetch, () => new Date(++time * 1000));
+    const external = new ExternalSourceService(state, fetch, () => new Date(++time * 1000),
+      async lines => new Map(lines.map(line => [line.id, 'reachable'])));
     const clash = new MihomoAdapter({ paths, runtimeDir: root, logger,
       fs: { exists: async path => templates.has(path), readFile: async path => templates.get(path)!, mkdir: vi.fn(), writeFile: vi.fn(), remove: vi.fn() },
       process: { which: async () => null, run: vi.fn() },

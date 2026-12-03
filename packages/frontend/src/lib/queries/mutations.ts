@@ -104,7 +104,7 @@ export function useCancelDeployment() {
 export function useStartSubscriptionJob() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => apiService.startSubscriptionJob(),
+    mutationFn: (options: { force: true } | void) => apiService.startSubscriptionJob(options || undefined),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.subscriptionJobs }),
   })
 }

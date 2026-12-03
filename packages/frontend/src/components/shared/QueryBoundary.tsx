@@ -1,6 +1,6 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { OperationNotice } from './OperationNotice'
+import { OperationAction } from './OperationAction'
 import { Skeleton } from '@/components/ui/skeleton'
 
 interface QueryBoundaryProps<T> {
@@ -15,18 +15,15 @@ export function QueryBoundary<T>({ query, skeleton, isEmpty, empty, children }: 
   if (query.isPending) {
     return <>{skeleton ?? <Skeleton className="h-40 w-full" />}</>
   }
-  if (query.isError) {
-    const message = query.error instanceof Error ? query.error.message : '加载失败'
-    return (
-      <Alert variant="destructive" className="space-y-3 text-center">
-        <AlertDescription>{message}</AlertDescription>
-        <Button size="sm" variant="outline" onClick={() => { void query.refetch() }}>重试</Button>
-      </Alert>
-    )
-  }
-  const data = query.data as T
-  if (isEmpty?.(data)) {
-    return <>{empty ?? <p className="py-8 text-center text-sm text-muted-foreground">暂无数据</p>}</>
-  }
-  return <>{children(data)}</>
+  const failure = query.isError && (
+    <OperationNotice variant="destructive" className="space-y-3 text-center">
+      {query.error instanceof Error ? query.error.message : '加载失败'}
+      <OperationAction size="sm" variant="outline" onClick={() => { void query.refetch() }}>重试</OperationAction>
+    </OperationNotice>
+  )
+  if (query.data === undefined) return <>{failure}</>
+  const content = isEmpty?.(query.data)
+    ? empty ?? <p className="py-8 text-center text-sm text-muted-foreground">暂无数据</p>
+    : children(query.data)
+  return <>{failure}{content}</>
 }

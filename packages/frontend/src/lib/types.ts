@@ -176,7 +176,14 @@ export interface ComponentState {
   error?: string;
 }
 
+export interface ExternalCatalogLine {
+  id: string; sourceId: string; sourceName: string; name: string; protocol: string;
+  health: 'reachable' | 'unreachable' | 'untested'; checkedAt: string | null;
+}
+
 export interface SubscriptionSource {
+  kind?: 'url' | 'paste';
+  catalogUpdatedAt?: string;
   id: string;
   name: string;
   enabled: boolean;
@@ -313,4 +320,13 @@ export interface DeployTarget {
     privateKey?: string;
   };
   kernels: NodeKernelConfig[];
+}
+
+export interface ConfigFieldDefinition {
+  path: string
+  type: 'string' | 'number' | 'boolean' | 'string[]' | 'number[]'
+  restartRequired: boolean
+  minimum?: number
+  maximum?: number
+  allowed?: string[]
 }

@@ -1,3 +1,4 @@
+import ThemeToggle from './components/ThemeToggle';
 import { AuthGate } from './components/AuthGate';
 import React, { Suspense, lazy } from 'react';
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
@@ -14,6 +15,7 @@ const ConvertModal = lazy(() => import('./components/ConvertModal'));
 const SubscriptionHome = lazy(() => import('./pages/subscription-home'));
 const ManagePage = lazy(() => import('./pages/manage'));
 const ExternalSources = lazy(() => import('./components/ExternalSources'));
+const TemplateEditorPage = lazy(() => import('./pages/template-editor'));
 const PolicyPage = lazy(() => import('./pages/policy'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const ConfigPage = lazy(() => import('./pages/config'));
@@ -64,6 +66,7 @@ function AnimatedRoutes() {
               <Route path="/manage" element={<ManagePage />} />
               <Route path="/sources" element={<ExternalSources />} />
               <Route path="/manage/jobs" element={<SubscriptionPage />} />
+              <Route path="/manage/template" element={<TemplateEditorPage />} />
               <Route path="/manage/policy" element={<PolicyPage />} />
               <Route path="/manage/status" element={<Dashboard />} />
               <Route path="/config" element={<ConfigPage />} />
@@ -94,10 +97,15 @@ export function App() {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <AuthGate><AppProvider>
+        {import.meta.env.MODE === 'static-preview' ? (
+          <main className="mx-auto max-w-7xl p-4">
+            <div className="flex justify-end"><ThemeToggle /></div>
+            <Suspense fallback={<PageLoader />}><Dashboard staticPreview /></Suspense>
+          </main>
+        ) : <AuthGate><AppProvider>
           <AnimatedRoutes />
           <Toaster richColors position="top-center" />
-        </AppProvider></AuthGate>
+        </AppProvider></AuthGate>}
       </QueryClientProvider>
     </ThemeProvider>
   );

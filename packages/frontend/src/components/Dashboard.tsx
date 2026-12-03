@@ -1,12 +1,12 @@
+import { RecordTable } from '@/components/shared/RecordTable'
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { OperationDialog } from '@/components/shared/OperationDialog'
+import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
-import { Alert } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import { StatusPill } from '@/components/shared/Compact'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import WelcomeGuide from './WelcomeGuide'
 import { ArrowLeftRight, CircleAlert, CircleCheck, Plus, RefreshCw } from 'lucide-react'
 import { useCallback, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import type { ApiStatus } from '@/lib/api'
 import type { ArtifactState, ClusterStatus } from '@/lib/types'
@@ -19,11 +19,11 @@ import {
 } from '@/lib/queries'
 import { useBackendReachable, useConvertModal } from '@/context/AppContext'
 import PageHeader from '@/components/shared/PageHeader'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 interface DashboardProps {
   initialCluster?: ClusterStatus | null
   initialStatus?: ApiStatus | null
+  staticPreview?: boolean
   initialError?: string | null
 }
 
@@ -61,12 +61,12 @@ function StatCell({ label, value, sub, color }: { label: string; value: string |
 
 const RANGES = ['24h', '7d', '30d'] as const
 
-export default function Dashboard({ initialCluster = null, initialStatus = null, initialError = null }: DashboardProps) {
+export default function Dashboard({ staticPreview = false, initialCluster = null, initialStatus = null, initialError = null }: DashboardProps) {
   const backendReachable = useBackendReachable()
   const { open: openConvertModal } = useConvertModal()
   const [metricRange, setMetricRange] = useState<(typeof RANGES)[number]>('24h')
 
-  const live = initialStatus === null && initialCluster === null
+  const live = !staticPreview && initialStatus === null && initialCluster === null
   const statusQuery = useStatus({ enabled: live, ...(initialStatus ? { initialData: initialStatus } : {}) })
   const clusterQuery = useClusterStatus({ enabled: live, ...(initialCluster ? { initialData: initialCluster } : {}) })
   const metricsQuery = useMetrics(metricRange, { enabled: live })
@@ -150,28 +150,28 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
       <PageHeader
         title="总览"
         description={`订阅生成、节点与订阅文件的当前状态。最近生成 ${formatDate(status?.clashLastUpdated)}。`}
-        actions={(
+        actions={!staticPreview && (
           <>
-            <Button asChild size="sm" variant="default"><Link to="/nodes"><Plus size="1em" />添加服务器</Link></Button>
-            <Button asChild size="sm" variant="outline"><Link to="/subscription"><RefreshCw size="1em" />生成订阅</Link></Button>
+            <ActionLink size="sm" variant="default" to="/nodes"><Plus size="1em" />添加服务器</ActionLink>
+            <ActionLink size="sm" variant="outline" to="/subscription"><RefreshCw size="1em" />生成订阅</ActionLink>
           </>
         )}
       />
 
-      {backendReachable === false ? (
-        <Alert variant="destructive" className="mb-3">
+      {staticPreview || backendReachable === false ? (
+        <OperationNotice variant="destructive" className="mb-3">
           <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div>
             <p className="font-semibold">仪表盘后端未运行</p>
             <p className="text-xs">当前为静态预览。通过 CLI 启动完整仪表盘：<code>miobridge dashboard start</code></p>
           </div>
-        </Alert>
+        </OperationNotice>
       ) : null}
       {error ? (
-        <Alert variant="destructive" className="mb-3">
+        <OperationNotice variant="destructive" className="mb-3">
           <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div><p className="font-semibold">状态异常</p><p className="text-xs">{error}</p></div>
-        </Alert>
+        </OperationNotice>
       ) : null}
 
       <section className="mb-[14px] grid grid-cols-2 gap-2.5 lg:grid-cols-4">
@@ -186,56 +186,43 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>输出订阅文件</h2>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>Clash 配置的状态与分发入口</p>
             </div>
-            <Button size="sm" variant="outline" onClick={validate} disabled={checking}>
+            <OperationAction size="sm" variant="outline" onClick={validate} disabled={checking || staticPreview}>
               {checking ? '验证中…' : '验证 Clash 配置'}
-            </Button>
+            </OperationAction>
           </div>
-          {session.isError && <Alert variant="destructive">{session.error.message} <Button size="sm" variant="link" onClick={() => void session.refetch()}>重试读取地址</Button></Alert>}
-          <Table aria-label="输出订阅文件" className="min-w-0 @max-xl:block">
-            <TableHeader className="@max-xl:sr-only">
-              <TableRow>
-                <TableHead style={{ padding: '6px 18px' }}>订阅文件</TableHead>
-                <TableHead style={{ padding: '6px 10px' }}>状态</TableHead>
-                <TableHead style={{ padding: '6px 10px' }}>大小</TableHead>
-                <TableHead style={{ padding: '6px 10px' }}>更新时间</TableHead>
-                <TableHead style={{ padding: '6px 18px', textAlign: 'right' }}>操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="@max-xl:block">
-              {artifacts.map(item => {
+          {session.isError && <OperationNotice variant="destructive">{session.error.message} <OperationAction size="sm" variant="link" onClick={() => void session.refetch()}>重试读取地址</OperationAction></OperationNotice>}
+          <RecordTable label="输出订阅文件" className="min-w-0 @max-xl:block" headings={['订阅文件', '状态', '大小', '更新时间', '操作']} headerClassName="@max-xl:sr-only" bodyClassName="@max-xl:block"
+            records={artifacts} rowKey={item => item.name} rowClassName="@max-xl:grid @max-xl:grid-cols-2"
+            error={artifactsQuery.isError && <OperationNotice variant="destructive">订阅文件状态加载失败 <OperationAction size="sm" variant="outline" onClick={() => void artifactsQuery.refetch()}>重试</OperationAction></OperationNotice>}
+            empty="订阅文件状态尚未加载。">
+            {item => {
                 const tone = freshnessTone(item)
                 const url = item.exists ? address(item.name) : ''
-                return (
-                  <TableRow key={item.name} className="@max-xl:grid @max-xl:grid-cols-2">
-                    <TableCell style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
+                return (<>
+                    <td style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
                       <span style={{ fontWeight: 600, fontSize: 12.5 }}>Clash 配置</span><br />
                       <span className="signal-mono" style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>/{item.name}</span>
-                    </TableCell>
-                    <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>
+                    </td>
+                    <td style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)' }}>
                       <StatusPill tone={tone}>{item.valid ? freshnessLabel(item.freshness) : '无效/缺失'}</StatusPill>
-                    </TableCell>
-                    <TableCell className="signal-mono" style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 11.5 }}><span className="@xl:hidden">大小 </span>{formatBytes(item.size)}</TableCell>
-                    <TableCell style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}><span className="@xl:hidden">更新 </span>{item.updatedAt ? formatDate(item.updatedAt) : '尚未生成'}</TableCell>
-                    <TableCell className="col-span-full" style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
+                    </td>
+                    <td className="signal-mono" style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 11.5 }}><span className="@xl:hidden">大小 </span>{formatBytes(item.size)}</td>
+                    <td style={{ padding: '9px 10px', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}><span className="@xl:hidden">更新 </span>{item.updatedAt ? formatDate(item.updatedAt) : '尚未生成'}</td>
+                    <td className="col-span-full" style={{ padding: '9px 18px', borderBottom: '1px solid var(--border)' }}>
                       <span className="flex flex-wrap gap-1.5 @xl:justify-end">
-                        <Button size="sm" variant="outline" onClick={() => copyUrl(url)} disabled={!url}>复制 URL</Button>
-                        <Button size="sm" variant="outline" onClick={() => openPreview(item.name)} disabled={!item.exists}>预览</Button>
-                        <Button asChild size="sm" className="aria-disabled:opacity-50"><a href={url ? address(item.name, true) : undefined} download aria-disabled={!url}>下载</a></Button>
+                        <OperationAction size="sm" variant="outline" onClick={() => copyUrl(url)} disabled={!url}>复制 URL</OperationAction>
+                        <OperationAction size="sm" variant="outline" onClick={() => openPreview(item.name)} disabled={!item.exists}>预览</OperationAction>
+                        <ActionLink size="sm" className="aria-disabled:opacity-50" href={url ? address(item.name, true) : undefined} download aria-disabled={!url}>下载</ActionLink>
                       </span>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-              {artifacts.length === 0 ? (
-                <TableRow><TableCell colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--muted-foreground)', fontSize: 12 }}>订阅文件状态尚未加载。</TableCell></TableRow>
-              ) : null}
-            </TableBody>
-          </Table>
-          <div className="flex items-center gap-2 px-[18px] py-2.5" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
+                    </td>
+                  </>)
+            }}
+          </RecordTable>
+          {!staticPreview && <div className="flex items-center gap-2 px-[18px] py-2.5" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
             <ArrowLeftRight size="1em" />需要临时转换外部订阅？
-            <Button variant="link" className="px-0" onClick={openConvertModal}>打开临时转换器</Button>
+            <OperationAction variant="link" className="px-0" onClick={openConvertModal}>打开临时转换器</OperationAction>
             （不会覆盖正式文件）
-          </div>
+          </div>}
         </div>
 
         {/* 就绪检查 + 运行指标 */}
@@ -252,7 +239,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
                     <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600 }}>{r.label}</p>
                     <p style={{ margin: 0, fontSize: 11.5, color: 'var(--muted-foreground)' }}>{r.desc}</p>
                   </div>
-                  {!r.ok && <Button asChild size="sm" variant="outline"><Link to={r.label === '文件写入' ? '/subscription' : r.label === 'mihomo 转换' ? '/help' : '/nodes'}>处理</Link></Button>}
+                  {!staticPreview && !r.ok && <ActionLink size="sm" variant="outline" to={r.label === '文件写入' ? '/subscription' : r.label === 'mihomo 转换' ? '/help' : '/nodes'}>处理</ActionLink>}
                 </div>
               ))}
             </div>
@@ -265,7 +252,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
                 {RANGES.map(r => {
                   const active = metricRange === r
                   return (
-                    <Button key={r} size="sm" variant={active ? "secondary" : "ghost"} aria-pressed={active} onClick={() => setMetricRange(r)}>{r}</Button>
+                    <OperationAction key={r} size="sm" variant={active ? "secondary" : "ghost"} aria-pressed={active} onClick={() => setMetricRange(r)}>{r}</OperationAction>
                   )
                 })}
               </div>
@@ -282,15 +269,10 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
         </div>
       </section>
 
-      <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(null) }}>
-        <DialogContent className="max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>{preview?.name} 预览</DialogTitle>
-            <DialogDescription>{preview?.truncated ? '内容较长，当前只显示前 50,000 字符。' : '当前正式发布内容。'}</DialogDescription>
-          </DialogHeader>
+      <OperationDialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(null) }} className="max-w-4xl"
+        heading={<>{preview?.name} 预览</>} description={preview?.truncated ? '内容较长，当前只显示前 50,000 字符。' : '当前正式发布内容。'}>
           <Terminal output={preview?.content ?? ''} autoScroll={false}><TerminalContent className="max-h-[65vh] text-xs" /></Terminal>
-        </DialogContent>
-      </Dialog>
+        </OperationDialog>
     </>
   )
 }

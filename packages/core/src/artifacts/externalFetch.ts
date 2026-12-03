@@ -8,7 +8,7 @@ import { Client, buildConnector } from 'undici/index.js';
 const maxBytes = 4 * 1024 * 1024;
 export class SubscriptionReadError extends Error {}
 
-function publicAddress(address: string) {
+export function isPublicExternalAddress(address: string) {
   if (!isIP(address)) return false;
   const ip = ipaddr.parse(address);
   if (ip.range() !== 'unicast' || (ip.kind() === 'ipv6' && (ip.toByteArray()[0]! & 0xe0) !== 0x20)) return false;
@@ -20,7 +20,7 @@ export function validateExternalUrl(value: string): URL {
   try { url = new URL(value); } catch { throw new SubscriptionReadError('订阅地址无效'); }
   if (!['http:', 'https:'].includes(url.protocol)) throw new SubscriptionReadError('订阅地址仅支持 HTTP(S)');
   const host = url.hostname.toLowerCase().replace(/^\[|\]$|\.$/g, '');
-  if (isIP(host) ? !publicAddress(host) : !host.includes('.') || /(?:^|\.)(localhost|local|internal)$/.test(host)) {
+  if (isIP(host) ? !isPublicExternalAddress(host) : !host.includes('.') || /(?:^|\.)(localhost|local|internal)$/.test(host)) {
     throw new SubscriptionReadError('订阅地址必须指向公网');
   }
   return url;
@@ -70,7 +70,7 @@ export async function fetchExternalSubscription(input: string, options: {
       const host = url.hostname.replace(/^\[|\]$/g, '');
       const resolve = options.resolve ?? (async host => (await lookup(host, { all: true })).map(answer => answer.address));
       const addresses = isIP(host) ? [host] : await Promise.race([resolve(host), deadline]);
-      if (!addresses.length || addresses.some(address => !publicAddress(address))) throw new SubscriptionReadError('订阅地址必须指向公网');
+      if (!addresses.length || addresses.some(address => !isPublicExternalAddress(address))) throw new SubscriptionReadError('订阅地址必须指向公网');
       const response = await Promise.race([(options.request ?? requestExternalHop)(url, addresses[0]!, signal), deadline]);
       if (response.content !== undefined) return response.content;
       const next = validateExternalUrl(new URL(response.location!, url).href);

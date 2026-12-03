@@ -1,9 +1,9 @@
+import { createLineProbe } from './operations/lineProbe.js';
 import { createFileLogger } from './logs/fileLogger.js';
 import { execFile } from 'node:child_process';
 import { CLI_VERSION } from './command.js';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -20,6 +20,7 @@ import {
   createStateStore,
   type ClashConverter,
   type CoreLogger,
+  type ExternalLineProbe,
   type LocalSourceCollector,
   type ProcessOptions,
   type RemoteSourceCollector,
@@ -39,6 +40,7 @@ export interface NodeCoreOptions {
   readonly metadata?: { readonly version: string; readonly gitCommit?: string; readonly buildTime?: string };
   readonly local?: LocalSourceCollector;
   readonly remote?: RemoteSourceCollector;
+  readonly probeExternalLines?: ExternalLineProbe;
   readonly fetchExternalSubscription?: (url: string) => Promise<string>;
   readonly mihomo?: ClashConverter & StatusKernel;
   readonly uptime?: () => number;
@@ -77,9 +79,9 @@ function createProcessRunner(env: Record<string, string | undefined>) {
 function createKernelFileSystem() {
   return {
     async exists(file: string) { try { await access(file); return true; } catch { return false; } },
-    async mkdir(directory: string) { await mkdir(directory, { recursive: true }); },
+    async mkdir(directory: string) { await mkdir(directory, { recursive: true, mode: 0o700 }); },
     readFile: (file: string) => readFile(file, 'utf8'),
-    async writeFile(file: string, content: string) { await writeFile(file, content, 'utf8'); },
+    async writeFile(file: string, content: string) { await writeFile(file, content, { encoding: 'utf8', mode: 0o600 }); },
     async remove(file: string) { await rm(file, { recursive: true, force: true }); },
   };
 }
@@ -126,12 +128,20 @@ export function createNodeCore(options: NodeCoreOptions = {}): NodeCoreCompositi
   const notifications = new WebhookService(state, () => configService.getFullConfig().notifications?.webhook);
   const aggregation = new NodeAggregationService(repository, agent, state, { logger, expectedVersion: options.metadata?.version ?? CLI_VERSION, notify: (event, message) => { void notifications.send(event, message).catch(() => undefined); }, staleSourceMaxHours: () => configService.getFullConfig().subscription?.stale_source_max_hours ?? 72 });
   const remote = options.remote ?? aggregation;
-  const mihomo = options.mihomo ?? new MihomoAdapter({
+  const installedMihomo = new MihomoAdapter({
     paths, process: processRunner, fs: createKernelFileSystem(), logger,
-    runtimeDir: join(tmpdir(), 'miobridge-mihomo'), configuredPath: config.mihomoPath,
+    runtimeDir: paths.managedPath('mihomo'), configuredPath: config.mihomoPath,
     ...(env.MIOBRIDGE_MIHOMO_PATH ? { envPath: env.MIOBRIDGE_MIHOMO_PATH } : {}),
   });
+  const mihomo = options.mihomo ?? installedMihomo;
+  const probeExternalLines = options.probeExternalLines ?? createLineProbe(async () => {
+    for (const candidate of installedMihomo.binaryCandidates()) {
+      try { await access(candidate, constants.X_OK); return candidate; } catch { /* try next installed binary */ }
+    }
+    return processRunner.which('mihomo');
+  });
   const core = new MioBridgeCore({
+    probeExternalLines,
     paths, state, logger, metadata: options.metadata ?? { version: CLI_VERSION }, yaml,
     activeNodeIds: async () => { const nodes = await repository.list(); return [...nodes.map(node => node.id), ...(!await repository.isLocalNodeConfigured() ? ['local'] : [])]; },
     local: {

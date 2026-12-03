@@ -4,6 +4,8 @@ const pages = [
   ['/', '订阅'],
   ['/subscription', '订阅'],
   ['/manage', '管理'],
+  ['/sources', '外部订阅源'],
+  ['/help', '开始使用 MioBridge'],
   ['/manage/jobs', '订阅生成'],
   ['/manage/policy', '定时策略'],
   ['/manage/status', '总览'],

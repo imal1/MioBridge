@@ -1,5 +1,5 @@
 {
-  "buildCommand": "bun run build",
+  "buildCommand": "bun run build --mode static-preview",
   "outputDirectory": "dist",
   "installCommand": "bun install",
   "framework": null,

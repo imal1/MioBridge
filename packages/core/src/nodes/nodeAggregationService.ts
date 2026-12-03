@@ -78,6 +78,17 @@ export class NodeAggregationService {
     return { sources: results.flatMap(r => r.sources), errors: results.flatMap(r => r.errors) };
   }
 
+  async readCachedRemoteNodeSources(): Promise<CollectedProxySource[]> {
+    const nodes = await this.repository.list();
+    const sources = await Promise.all(nodes.map(async node => {
+      const cached = await this.storedSources(node) ?? this.sourcesCache.get(node.id)?.value;
+      const at = Date.parse(cached?.collectedAt ?? '');
+      if (!cached || !Number.isFinite(at) || this.now() - at > this.cacheMaxHours() * 3600_000) return [];
+      return this.bindSources(node, cached).sources;
+    }));
+    return sources.flat();
+  }
+
   async getClusterStatus(options: { forceRefresh?: boolean } = {}): Promise<ClusterStatus> {
     const cached = this.statusCache;
     if (!options.forceRefresh && cached) {
@@ -141,10 +152,7 @@ export class NodeAggregationService {
     // 内存缓存、进行中的请求和持久化快照只保存 Agent 的原始来源。地域标签与出口设置是随时可改的
     // 档案数据，必须在返回时按「本次调用读到的节点档案」绑定：否则复用一个在修改前发起的请求，
     // 会把旧域名和旧证书校验策略带进本次生成的订阅。
-    const bind = (value: RemoteSourceCollection): RemoteSourceCollection => ({
-      ...value,
-      sources: value.sources.map(({ proxy: _collectedWith, ...source }) => ({ ...source, location: node.location, ...(node.proxy ? { proxy: node.proxy } : {}) })),
-    });
+    const bind = (value: RemoteSourceCollection) => this.bindSources(node, value);
     const cached = this.sourcesCache.get(node.id);
     if (!force && cached && this.now() - cached.at < 300_000) return bind(cached.value);
     const existing = this.sourcesInFlight.get(node.id);
@@ -155,6 +163,25 @@ export class NodeAggregationService {
     }).finally(() => this.sourcesInFlight.delete(node.id));
     this.sourcesInFlight.set(node.id, request);
     return request.then(bind);
+  }
+
+  private bindSources(node: NodeConfig, value: RemoteSourceCollection): RemoteSourceCollection {
+    const enabled = new Set(node.kernels.map(kernel => kernel.type));
+    return { ...value, sources: value.sources
+      .filter(source => source.kernel !== 'external' && enabled.has(source.kernel))
+      .map(({ proxy: _oldProxy, ...source }) => ({ ...source, nodeName: node.name, location: node.location, ...(node.proxy ? { proxy: node.proxy } : {}) })) };
+  }
+
+  private async storedSources(node: NodeConfig): Promise<RemoteSourceCollection | null> {
+    try {
+      const raw = await this.state?.get(`node-sources/${node.id}.json`);
+      if (!raw) return null;
+      const snapshot = JSON.parse(raw) as { sources: CollectedProxySource[]; collectedAt: number; kernels?: KernelRuntimeStatus[] };
+      const age = this.now() - snapshot.collectedAt;
+      if (!Number.isFinite(age) || age < 0 || age > this.cacheMaxHours() * 3600_000 || !Array.isArray(snapshot.sources)) return null;
+      return { sources: snapshot.sources, errors: [], cached: true, collectedAt: new Date(snapshot.collectedAt).toISOString(),
+        ...(snapshot.kernels ? { kernels: snapshot.kernels } : {}) };
+    } catch { return null; }
   }
 
   private async fetchSources(node: NodeConfig, timeoutMs?: number): Promise<RemoteSourceCollection> {
@@ -188,17 +215,11 @@ export class NodeAggregationService {
     } catch (error) {
       this.logger?.warn('服务器代理来源采集失败，检查持久化缓存', { nodeId: node.id, durationMs: this.now() - started });
       const errors = [this.error(node, error instanceof Error ? error.message : String(error))];
-      try {
-        const raw = await this.state?.get(`node-sources/${node.id}.json`);
-        if (raw) {
-          const snapshot = JSON.parse(raw) as RemoteSourceCollection & { collectedAt: number };
-          const age = this.now() - snapshot.collectedAt;
-          if (age >= 0 && age <= this.cacheMaxHours() * 3600_000 && Array.isArray(snapshot.sources)) {
-            return { cached: true, collectedAt: new Date(snapshot.collectedAt).toISOString(), sources: snapshot.sources.filter(source => node.kernels.some(kernel => kernel.type === source.kernel)).map(source => ({ ...source, location: node.location })), ...(snapshot.kernels ? { kernels: snapshot.kernels } : {}),
-              errors: [...errors, this.error(node, `使用 ${(age / 3600_000).toFixed(1)} 小时前的缓存`)] };
-          }
-        }
-      } catch { /* Invalid snapshots must never replace a valid subscription. */ }
+      const snapshot = await this.storedSources(node);
+      if (snapshot) {
+        const hours = (this.now() - Date.parse(snapshot.collectedAt!)) / 3600_000;
+        return { ...snapshot, errors: [...errors, this.error(node, `使用 ${hours.toFixed(1)} 小时前的缓存`)] };
+      }
       return { sources: [], errors };
     }
   }

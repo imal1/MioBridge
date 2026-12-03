@@ -1,5 +1,7 @@
+import { TemplateEditor } from './config/templateEditor.js';
 import { AuthService } from './auth/authService.js';
 import { WebhookService } from './notifications/webhookService.js';
+import type { ExternalLineProbe } from './artifacts/externalLines.js';
 import { ExternalSourceService } from './artifacts/externalSources.js';
 import { ArtifactService, type ArtifactServiceOptions, type LocalSourceCollector, type RemoteSourceCollector } from './artifacts/artifactService.js';
 import { ConfigService } from './config/configService.js';
@@ -19,6 +21,7 @@ export interface MioBridgeCoreOptions {
   readonly activeNodeIds?: () => Promise<string[]>;
   readonly local: LocalSourceCollector; readonly remote: RemoteSourceCollector;
   readonly mihomo: ArtifactServiceOptions['clash'] & StatusKernel;
+  readonly probeExternalLines?: ExternalLineProbe;
   readonly fetchExternalSubscription?: (url: string) => Promise<string>;
   readonly clusterMetrics?: ClusterMetricsSource;
   readonly localNodeProxy?: ArtifactServiceOptions['localNodeProxy'];
@@ -28,22 +31,29 @@ export interface MioBridgeCoreOptions {
 export class MioBridgeCore {
   readonly auth: AuthService;
   readonly externalSources: ExternalSourceService;
+  readonly templateEditor: TemplateEditor;
   readonly notifications: WebhookService;
   readonly yaml: YamlService; readonly config: ConfigService; readonly state: StateStore;
   readonly artifacts: ArtifactService; readonly status: StatusService;
   readonly logs: LocalLogService; readonly metrics: MetricsService;
   constructor(options: MioBridgeCoreOptions) {
     this.state = options.state;
-    this.externalSources = new ExternalSourceService(options.state, options.fetchExternalSubscription, options.now);
+    this.externalSources = new ExternalSourceService(options.state, options.fetchExternalSubscription, options.now, options.probeExternalLines);
     this.auth = new AuthService(options.state);
     this.yaml = options.yaml ?? new YamlService({ paths: options.paths, logger: options.logger });
     this.config = new ConfigService(this.yaml, options.paths, options.metadata.version);
     this.notifications = new WebhookService(options.state, () => this.config.getFullConfig().notifications?.webhook);
     const config = this.config.getConfig();
+    this.templateEditor = new TemplateEditor(options.paths, options.state, () => this.artifacts.templateSources(), this.externalSources,
+      async (source, proxies) => {
+        const renderer = await options.mihomo.prepareTemplate?.(source);
+        if (renderer?.convertToClashByProxies) await renderer.convertToClashByProxies(proxies);
+      });
+    this.externalSources.onLinesRemoved = ids => this.templateEditor.pruneRemoved(ids);
     const artifactOptions: ArtifactServiceOptions = {
       policy: () => ({ nodeDropPercent: this.config.getFullConfig().subscription?.node_drop_percent ?? 30 }),
       ...(options.activeNodeIds ? { activeNodeIds: options.activeNodeIds } : {}),
-      external: this.externalSources,
+      external: this.externalSources, templateEditor: this.templateEditor,
       config, local: options.local, remote: options.remote, clash: options.mihomo, logger: options.logger, state: options.state,
       ...(options.localNodeProxy ? { localNodeProxy: options.localNodeProxy } : {}),
       ...(options.now ? { now: options.now } : {}),
