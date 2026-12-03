@@ -25,7 +25,7 @@ async function createStaticRoot(files: Record<string, string>): Promise<string> 
 }
 
 describe('static server', () => {
-  it('serves a real file', async () => {
+  it('serves a real file with strict no-cache and Nginx bypass headers for HTML', async () => {
     const root = await createStaticRoot({ 'index.html': '<html></html>' });
     const req = createDashboardTestRequest({ path: '/index.html' });
     const res = createDashboardTestResponse();
@@ -33,6 +33,40 @@ describe('static server', () => {
     expect(handled).toBe(true);
     expect(res.body).toContain('<html>');
     expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
+    expect(res.headers['pragma']).toBe('no-cache');
+    expect(res.headers['expires']).toBe('0');
+    expect(res.headers['x-accel-expires']).toBe('0');
+  });
+
+  it('never marks index.html immutable even when a parent directory name contains a hash', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'miobridge-deadbeef.1-'));
+    roots.push(base);
+    const root = join(base, 'artifact');
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, 'index.html'), '<html>fresh</html>');
+    const req = createDashboardTestRequest({ path: '/' });
+    const res = createDashboardTestResponse();
+    const handled = await serveStatic(req, res, { root, reservedPaths: [] });
+    expect(handled).toBe(true);
+    expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
+    expect(res.headers['x-accel-expires']).toBe('0');
+  });
+
+  it('returns immutable cache headers for Vite base64url hashed assets', async () => {
+    const root = await createStaticRoot({
+      'assets/index-CIxIAm5j.js': 'console.log(1)',
+      'assets/plus--HTSb-kx.js': 'console.log(2)',
+      'assets/index-Cydf_XX8.css': 'body {}',
+    });
+    for (const path of ['/assets/index-CIxIAm5j.js', '/assets/plus--HTSb-kx.js', '/assets/index-Cydf_XX8.css']) {
+      const req = createDashboardTestRequest({ path });
+      const res = createDashboardTestResponse();
+      const handled = await serveStatic(req, res, { root, reservedPaths: [] });
+      expect(handled).toBe(true);
+      expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect(res.headers['x-accel-expires']).toBeUndefined();
+    }
   });
 
   it('returns correct MIME for JS', async () => {

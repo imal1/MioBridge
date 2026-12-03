@@ -213,6 +213,25 @@ miobridge nodes proxy ht --json     # 查看当前设置
 miobridge update --json             # 重新生成订阅产物
 ```
 
+## 网络与反向代理
+
+通过 Nginx 对外暴露控制台时，推荐使用纯反向代理配置，由 MioBridge 统一托管静态 SPA 与 API 路由：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 1h;
+}
+```
+
+不要用 `root`/`alias` 直接托管前端静态目录，不要开启 `proxy_cache`，也不要单独添加规则拦截或改写 `.html`、`.js`、`.css` 的缓存头。MioBridge 已为 HTML 输出严格的防缓存响应头（`Cache-Control: no-cache, no-store, must-revalidate`、`Pragma: no-cache`、`Expires: 0`、`X-Accel-Expires: 0`），并为带内容哈希的 Vite 资源输出 `immutable` 缓存头。
+
 ## 运维
 
 ```bash

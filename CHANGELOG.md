@@ -2,6 +2,11 @@
 
 本文档记录 MioBridge 的重要变更。版本号遵循语义化版本规范。
 
+## [2.1.2] — 2026-12-03
+
+- 加固 Dashboard 静态托管防缓存策略：HTML 响应始终输出 `Cache-Control: no-cache, no-store, must-revalidate`、`Pragma: no-cache`、`Expires: 0` 与 `X-Accel-Expires: 0`，避免父目录名包含哈希时误判为不可变缓存；同时准确识别 Vite `assets/` 下 8 位 base64url 内容哈希资源并返回 `immutable` 缓存头。
+- 在部署与 README 文档补充推荐的 Nginx 纯反向代理配置与防缓存说明。
+
 ## [2.1.1] — 2026-12-03
 
 - 在外部订阅源卡片点击「更新」可刷新该源的线路和连通性。在「订阅」页点击「生成订阅」可发布本站订阅并查看任务进度和生成结果。

@@ -235,6 +235,25 @@ miobridge nodes proxy ht --json     # show the current settings
 miobridge update --json             # regenerate clash.yaml
 ```
 
+## Network & Reverse Proxy
+
+When exposing the Dashboard behind Nginx, use a pure reverse proxy and let MioBridge serve both the static SPA and API routes directly:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 1h;
+}
+```
+
+Do not serve the frontend artifact directory directly with `root`/`alias`, do not enable `proxy_cache`, and do not add separate location rules that intercept or override cache headers for `.html`, `.js`, or `.css` assets. MioBridge already sends strict no-cache headers (`Cache-Control: no-cache, no-store, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, `X-Accel-Expires: 0`) for HTML and immutable cache headers for content-hashed Vite bundles.
+
 ## Operations
 
 ```bash
