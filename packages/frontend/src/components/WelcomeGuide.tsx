@@ -3,6 +3,7 @@ import { OperationAction } from '@/components/shared/OperationAction'
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deployAndWait } from '@/lib/serverSetup';
+import { withBasePath } from '@/lib/basePath';
 import { errorMessage } from '@/lib/errorMessage';
 import { SubscriptionLinks } from './SubscriptionLinks';
 
@@ -15,7 +16,7 @@ export default function WelcomeGuide({ visible = true, reopen = false }: { visib
   const install = async (component: 'agent' | 'mihomo' | 'sing-box') => {
     setBusy(true); setError('');
     try {
-      const prepared = await fetch('/api/onboarding/local', { method: 'POST' });
+      const prepared = await fetch(withBasePath('/api/onboarding/local'), { method: 'POST' });
       if (!prepared.ok) throw new Error('无法准备本机档案');
       await deployAndWait('local', component, 'install', setProgress);
       setProgress(`${component} 已准备好`);

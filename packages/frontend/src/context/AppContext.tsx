@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { UpdateResult } from '@/lib/api'
+import { withBasePath } from '@/lib/basePath'
 
 interface AppContextValue {
   updateResult: UpdateResult | null
@@ -25,7 +26,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const healthQuery = useQuery({
     queryKey: ['backend-health'],
     queryFn: async ({ signal }) => {
-      const response = await fetch('/health', {
+      const response = await fetch(withBasePath('/health'), {
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       })
       if (!response.ok) throw new Error('后端健康检查失败')

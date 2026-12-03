@@ -254,6 +254,28 @@ location / {
 
 Do not serve the frontend artifact directory directly with `root`/`alias`, do not enable `proxy_cache`, and do not add separate location rules that intercept or override cache headers for `.html`, `.js`, or `.css` assets. MioBridge already sends strict no-cache headers (`Cache-Control: no-cache, no-store, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, `X-Accel-Expires: 0`) for HTML and immutable cache headers for content-hashed Vite bundles.
 
+To mount the Dashboard under a subpath (for example `/miobridge/`), strip the prefix with a trailing slash on `proxy_pass` and pass `X-Forwarded-Prefix`:
+
+```nginx
+location = /miobridge {
+    return 301 /miobridge/;
+}
+
+location /miobridge/ {
+    proxy_pass http://127.0.0.1:3000/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /miobridge;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 1h;
+}
+```
+
+When `X-Forwarded-Prefix` comes from a trusted local loopback proxy, MioBridge automatically injects `<meta name="miobridge-base">`, rewrites HTML asset/favicon URLs, resolves lazy chunks and frontend API/SSE routes under that prefix, and scopes the session cookie to `Path=/miobridge`.
+
 ## Operations
 
 ```bash

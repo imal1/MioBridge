@@ -8,6 +8,7 @@ import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
 import { toast } from 'sonner'
 import { useOpenApi } from '@/lib/queries'
 import { copyText } from '@/lib/clipboard'
+import { getBasePath } from '@/lib/basePath'
 import PageHeader from '@/components/shared/PageHeader'
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as const
@@ -59,8 +60,8 @@ export function canOpenEndpoint(endpoint: Pick<ApiEndpoint, 'method'>): boolean 
 }
 
 function endpointUrl(endpoint: ApiEndpoint, serverUrl?: string) {
-  const base = serverUrl || window.location.origin
-  return new URL(endpoint.path, base.endsWith('/') ? base : `${base}/`).toString()
+  const base = serverUrl || `${window.location.origin}${getBasePath()}`
+  return new URL(endpoint.path.replace(/^\/+/, ''), base.endsWith('/') ? base : `${base}/`).toString()
 }
 
 function curlFor(endpoint: ApiEndpoint, serverUrl?: string) {

@@ -130,4 +130,54 @@ describe('static server', () => {
     const handled = await serveStatic(req, res, { root, reservedPaths: [] });
     expect(handled).toBe(false);
   });
+
+  it('injects base meta and rewrites asset/favicon URLs in HTML when basePath is set', async () => {
+    const html = [
+      '<!DOCTYPE html>',
+      '<html lang="zh-CN">',
+      '  <head>',
+      '    <meta charset="UTF-8" />',
+      '    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />',
+      '    <script type="module" crossorigin src="/assets/index-vVlGE4rw.js"></script>',
+      '    <link rel="modulepreload" crossorigin href="/assets/vendor-BRSlMogU.js">',
+      '    <link rel="stylesheet" crossorigin href="/assets/index-Cydf_XX8.css">',
+      '  </head>',
+      '  <body><div id="root"></div></body>',
+      '</html>',
+    ].join('\n');
+    const root = await createStaticRoot({ 'index.html': html });
+    const req = createDashboardTestRequest({ path: '/' });
+    const res = createDashboardTestResponse();
+    const handled = await serveStatic(req, res, { root, reservedPaths: [], basePath: '/miobridge' });
+    expect(handled).toBe(true);
+    expect(res.headers['vary']).toBe('X-Forwarded-Prefix');
+    expect(res.body).toContain('<head><meta name="miobridge-base" content="/miobridge" />');
+    expect(res.body).toContain('href="/miobridge/favicon.svg"');
+    expect(res.body).toContain('src="/miobridge/assets/index-vVlGE4rw.js"');
+    expect(res.body).toContain('href="/miobridge/assets/vendor-BRSlMogU.js"');
+    expect(res.body).toContain('href="/miobridge/assets/index-Cydf_XX8.css"');
+  });
+
+  it('serves HTML verbatim when basePath is empty', async () => {
+    const html = '<!DOCTYPE html><html><head><link rel="icon" href="/favicon.svg" /><script src="/assets/app-12345678.js"></script></head><body></body></html>';
+    const root = await createStaticRoot({ 'index.html': html });
+    const req = createDashboardTestRequest({ path: '/index.html' });
+    const res = createDashboardTestResponse();
+    const handled = await serveStatic(req, res, { root, reservedPaths: [], basePath: '' });
+    expect(handled).toBe(true);
+    expect(res.body).toBe(html);
+    expect(res.headers['vary']).toBe('X-Forwarded-Prefix');
+  });
+
+  it('rewrites SPA fallback index.html when basePath is set', async () => {
+    const html = '<!DOCTYPE html><html><head><link rel="icon" href="/favicon.svg" /><script src="/assets/index-CIxIAm5j.js"></script></head><body>SPA</body></html>';
+    const root = await createStaticRoot({ 'index.html': html });
+    const req = createDashboardTestRequest({ path: '/manage' });
+    const res = createDashboardTestResponse();
+    const handled = await serveStatic(req, res, { root, reservedPaths: [], fallbackToIndex: true, basePath: '/miobridge' });
+    expect(handled).toBe(true);
+    expect(res.body).toContain('<meta name="miobridge-base" content="/miobridge" />');
+    expect(res.body).toContain('href="/miobridge/favicon.svg"');
+    expect(res.body).toContain('src="/miobridge/assets/index-CIxIAm5j.js"');
+  });
 });

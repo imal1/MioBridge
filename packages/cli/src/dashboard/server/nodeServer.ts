@@ -86,6 +86,20 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function isLocalProxy(peer: string | undefined): boolean {
+  return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+}
+
+export function normalizeBasePath(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (typeof raw !== 'string') return '';
+  const first = (raw.split(',')[0] ?? '').trim();
+  if (!first || first === '/' || first.startsWith('//') || first.includes('..')) return '';
+  const normalized = first.replace(/\/+$/, '');
+  if (!normalized || normalized.includes('//') || !/^\/[A-Za-z0-9/_-]+$/.test(normalized)) return '';
+  return normalized;
+}
+
 function responseAdapter(response: ServerResponse): DashboardResponse {
   return {
     status(code) { response.statusCode = code; return this; },
@@ -133,10 +147,11 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
       const url = new URL(req.url, 'http://localhost');
       const path = '/' + url.pathname.split('/').filter(Boolean).join('/');
       if (!path.startsWith('/api/') && path !== '/clash.yaml') return;
-      // Same-host Nginx overwrites X-Forwarded-Proto and X-Real-IP on the loopback hop.
+      // Same-host Nginx overwrites X-Forwarded-Proto, X-Forwarded-Prefix, and X-Real-IP on the loopback hop.
       const peer = req.raw.socket.remoteAddress;
-      const localProxy = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+      const localProxy = isLocalProxy(peer);
       const protocol = localProxy && req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol;
+      const basePath = localProxy ? normalizeBasePath(req.headers['x-forwarded-prefix']) : '';
       const cookie = req.headers.cookie ?? '';
       if (path.startsWith('/api/auth/')) reply.header('Cache-Control', 'no-store');
       if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin && req.headers.origin !== `${protocol}://${req.headers.host}`) {
@@ -166,7 +181,8 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
         } finally { activeLogins--; }
         if (!session) return reply.code(401).send({ success: false, error: '登录凭据无效' });
         failures.delete(key);
-        return reply.header('Set-Cookie', `miobridge_session=${session}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
+        const cookiePath = basePath || '/';
+        return reply.header('Set-Cookie', `miobridge_session=${session}; Path=${cookiePath}; HttpOnly; SameSite=Strict; Max-Age=86400${protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
       }
       if (path.startsWith('/api/') && !await auth.authorized(cookie, req.headers.authorization ?? '')) return reply.code(401).send({ success: false, error: { code: 'UNAUTHORIZED', message: '请先登录', retryable: false } });
       if (path === '/api/auth/session') {
@@ -176,7 +192,9 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
       if (path === '/api/auth/subscription' && req.method === 'POST') { await auth.enableSubscriptions(); return reply.send({ success: true }); }
       if (path === '/api/auth/logout' && req.method === 'POST') {
         await auth.logout(cookie);
-        return reply.header('Set-Cookie', `miobridge_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${protocol === 'https' ? '; Secure' : ''}`).send({ success: true });
+        const secure = protocol === 'https' ? '; Secure' : '';
+        const clearCookie = (cookiePath: string) => `miobridge_session=; Path=${cookiePath}; HttpOnly; SameSite=Strict; Max-Age=0${secure}`;
+        return reply.header('Set-Cookie', basePath ? [clearCookie(basePath), clearCookie('/')] : clearCookie('/')).send({ success: true });
       }
       if (path === '/clash.yaml') {
         reply.header('Cache-Control', 'private, no-store');
@@ -229,10 +247,14 @@ export function createDashboardApp(options: DashboardAppOptions): FastifyInstanc
       await options.onRequest?.(request);
       if (await routes.dispatch(request, response)) return;
       if (method === 'GET' || method === 'HEAD') {
+        const basePath = isLocalProxy(req.raw.socket.remoteAddress)
+          ? normalizeBasePath(req.headers['x-forwarded-prefix'])
+          : '';
         const served = await serveStatic(request, response, {
           root: options.root,
           reservedPaths: options.reservedPaths,
           fallbackToIndex: options.fallbackToIndex,
+          ...(basePath ? { basePath } : {}),
         });
         if (served) return;
       }

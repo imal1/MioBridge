@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
+import { getBasePath, withBasePath } from './basePath'
 import type { ArtifactState } from './types'
 
 async function readAddress({ signal }: { signal: AbortSignal }) {
-  const response = await fetch('/api/auth/session', { signal, cache: 'no-store' })
+  const response = await fetch(withBasePath('/api/auth/session'), { signal, cache: 'no-store' })
   if (!response.ok) throw new Error('无法读取订阅地址')
   const session = await response.json()
   if (typeof session.subscriptionRequired !== 'boolean' ||
     (session.subscriptionRequired && !(typeof session.subscriptionToken === 'string' && session.subscriptionToken))) {
     throw new Error('无法读取订阅令牌设置')
   }
-  const base = new URL(session.publicBaseUrl || window.location.origin)
+  const base = new URL(session.publicBaseUrl || `${window.location.origin}${getBasePath() || '/'}`)
   if (!['http:', 'https:'].includes(base.protocol)) throw new Error('订阅公网地址无效')
   base.pathname = base.pathname.replace(/\/*$/, '/')
   base.search = ''

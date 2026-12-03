@@ -2,6 +2,7 @@
 // 替代 js-yaml 库，通过后端 API 获取配置
 
 import { useState, useEffect } from 'react';
+import { getBasePath } from './basePath';
 
 export interface ApiResponse<T = any> {
   success: boolean;
@@ -30,8 +31,8 @@ export interface FrontendConfig {
 export class ConfigApiClient {
   private baseUrl: string;
 
-  constructor(baseUrl: string = '') {
-    this.baseUrl = baseUrl;
+  constructor(baseUrl: string = getBasePath()) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
   }
 
   /**

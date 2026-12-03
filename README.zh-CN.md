@@ -232,6 +232,28 @@ location / {
 
 不要用 `root`/`alias` 直接托管前端静态目录，不要开启 `proxy_cache`，也不要单独添加规则拦截或改写 `.html`、`.js`、`.css` 的缓存头。MioBridge 已为 HTML 输出严格的防缓存响应头（`Cache-Control: no-cache, no-store, must-revalidate`、`Pragma: no-cache`、`Expires: 0`、`X-Accel-Expires: 0`），并为带内容哈希的 Vite 资源输出 `immutable` 缓存头。
 
+如需将控制台挂载到子路径（例如 `/miobridge/`），请在 `proxy_pass` 末尾加 `/` 剥离前缀，并转发 `X-Forwarded-Prefix`：
+
+```nginx
+location = /miobridge {
+    return 301 /miobridge/;
+}
+
+location /miobridge/ {
+    proxy_pass http://127.0.0.1:3000/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /miobridge;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 1h;
+}
+```
+
+当 `X-Forwarded-Prefix` 来自受信任的本机回环反代时，MioBridge 会自动向 HTML 注入 `<meta name="miobridge-base">`，重写静态资源与图标路径，使前端路由、懒加载 chunk、API/SSE 请求与订阅地址自动适配该子路径，并将登录会话 Cookie 隔离在 `Path=/miobridge`。
+
 ## 运维
 
 ```bash

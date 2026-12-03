@@ -31,6 +31,28 @@ export interface StaticServerOptions {
   readonly root: string;
   readonly reservedPaths: readonly string[];
   readonly fallbackToIndex?: boolean;
+  readonly basePath?: string;
+}
+
+function normalizeStaticBasePath(raw: string | undefined): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '/' || trimmed.startsWith('//') || trimmed.includes('..')) return '';
+  const normalized = trimmed.replace(/\/+$/, '');
+  if (!normalized || normalized.includes('//') || !/^\/[A-Za-z0-9/_-]+$/.test(normalized)) return '';
+  return normalized;
+}
+
+function rewriteHtmlForBasePath(html: string, basePath: string): string {
+  const withMeta = html.replace(
+    /<head(?:\s[^>]*)?>/i,
+    match => `${match}<meta name="miobridge-base" content="${basePath}" />`,
+  );
+  return withMeta
+    .replace(/<script\b[^>]*>/gi, tag =>
+      tag.replace(/(\bsrc=)(["'])\/assets\//gi, (_m, attr: string, quote: string) => `${attr}${quote}${basePath}/assets/`))
+    .replace(/<link\b[^>]*>/gi, tag =>
+      tag.replace(/(\bhref=)(["'])\/(assets\/|favicon\.svg)/gi, (_m, attr: string, quote: string, target: string) => `${attr}${quote}${basePath}/${target}`));
 }
 
 function resolveSafe(root: string, pathname: string): string | null {
@@ -62,8 +84,9 @@ function isCacheImmutable(root: string, filePath: string): boolean {
   return rel.startsWith('assets/') && /-[A-Za-z0-9_-]{8}\.[a-z0-9]+(?:\.map)?$/i.test(name);
 }
 
-async function serveFile(root: string, filePath: string, res: DashboardResponse): Promise<true> {
+async function serveFile(root: string, filePath: string, res: DashboardResponse, basePath: string): Promise<true> {
   const contentType = getContentType(filePath);
+  const isHtml = extname(filePath).toLowerCase() === '.html';
   res.header('Content-Type', contentType);
 
   if (isCacheImmutable(root, filePath)) {
@@ -73,11 +96,17 @@ async function serveFile(root: string, filePath: string, res: DashboardResponse)
     res.header('Pragma', 'no-cache');
     res.header('Expires', '0');
     res.header('X-Accel-Expires', '0');
+    res.header('Vary', 'X-Forwarded-Prefix');
   }
 
   try {
-    const content = await readFile(filePath);
-    res.write(content);
+    if (basePath && isHtml) {
+      const html = await readFile(filePath, 'utf8');
+      res.write(Buffer.from(rewriteHtmlForBasePath(html, basePath), 'utf8'));
+    } else {
+      const content = await readFile(filePath);
+      res.write(content);
+    }
     res.end();
     return true;
   } catch {
@@ -92,6 +121,7 @@ export async function serveStatic(
   options: StaticServerOptions,
 ): Promise<boolean> {
   const { root, reservedPaths, fallbackToIndex = false } = options;
+  const basePath = normalizeStaticBasePath(options.basePath);
 
   let pathname: string;
   try { pathname = posix.normalize(decodeURIComponent(req.path).replaceAll('\\', '/')).toLowerCase(); }
@@ -113,7 +143,7 @@ export async function serveStatic(
       const indexPath = join(filePath, 'index.html');
       try {
         await stat(indexPath);
-        return serveFile(root, indexPath, res);
+        return serveFile(root, indexPath, res, basePath);
       } catch {
         res.status(403).text('Forbidden');
         return true;
@@ -121,7 +151,7 @@ export async function serveStatic(
     }
 
     if (details.isFile()) {
-      return serveFile(root, filePath, res);
+      return serveFile(root, filePath, res, basePath);
     }
 
     res.status(403).text('Forbidden');
@@ -131,7 +161,7 @@ export async function serveStatic(
       const indexPath = join(root, 'index.html');
       try {
         await stat(indexPath);
-        return serveFile(root, indexPath, res);
+        return serveFile(root, indexPath, res, basePath);
       } catch {
         // no fallback
       }
