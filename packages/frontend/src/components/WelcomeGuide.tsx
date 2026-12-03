@@ -22,7 +22,8 @@ export default function WelcomeGuide({ visible = true, reopen = false }: { visib
       setProgress(`${component} 已准备好`);
     } catch (error) { setError(errorMessage(error)); } finally { setBusy(false); }
   };
-  return <section className="mb-card my-4 space-y-3 p-4" aria-label="首次使用引导"><h2>开始使用 MioBridge</h2>
+  const Heading = reopen ? 'h1' : 'h2';
+  return <section className="mb-card my-4 space-y-3 p-4" aria-label="首次使用引导"><Heading>开始使用 MioBridge</Heading>
     <p>MioBridge 汇总已有协议内核的代理链接，生成客户端可以导入的订阅文件。</p>
     <ol className="list-decimal space-y-3 pl-5">
       <li>检查本机：<OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('mihomo')}>准备 mihomo</OperationAction> <OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('agent')}>准备本机 Agent</OperationAction></li>

@@ -28,7 +28,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
   for (const [path, heading] of pages) {
     test(`直接访问 ${path} 可加载对应页面`, async ({ page }) => {
       await page.goto(path);
-      await expect(page.getByRole('heading', { level: path === '/help' ? 2 : 1, name: heading })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
       await expect(page.locator('#main-content')).toBeVisible();
     });
   }
