@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { TemplateDraft } from '@miobridge/core'
+import type { TemplateDraft } from '@/lib/templateTypes'
 import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { OperationDialog } from '@/components/shared/OperationDialog'

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { TemplateDraft, TemplateEditorView, TemplateGroup } from '@miobridge/core'
+import type { TemplateDraft, TemplateEditorView, TemplateGroup } from '@/lib/templateTypes'
 import { CheckField, ChoiceField, TextField } from '@/components/shared/EditorFields'
 import { OperationAction } from '@/components/shared/OperationAction'
 import { ConfirmOperation, OperationDialog } from '@/components/shared/OperationDialog'

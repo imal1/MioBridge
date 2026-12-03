@@ -1,4 +1,4 @@
-import type { TemplateDraft, TemplateEditorView } from '@miobridge/core'
+import type { TemplateDraft, TemplateEditorView } from '@/lib/templateTypes'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { CheckField } from '@/components/shared/EditorFields'
 

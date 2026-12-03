@@ -1,4 +1,4 @@
-import type { TemplateDraft, TemplateEditorView } from '@miobridge/core';
+import type { TemplateDraft, TemplateEditorView } from '@/lib/templateTypes';
 import ky, { HTTPError } from 'ky';
 import { KERNEL_TYPES, type ArtifactState, type ComponentDeployStatus, type ComponentState, type DeployComponent, type DeployOperation, type KernelDetection, type KernelType, type MetricsSnapshot, type MetricsSummary, type NodeConfig, type NodeKernelConfig, type NodeProxyConfig, type SshAuthMethod, type SubscriptionJob, type SubscriptionPolicy, type SubscriptionPreflight } from '@/lib/types';
 import type { ConfigFieldDefinition, ExternalCatalogLine, SubscriptionSource } from '@/lib/types';
