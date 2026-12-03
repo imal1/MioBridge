@@ -181,6 +181,8 @@ export interface ExternalCatalogLine {
   health: 'reachable' | 'unreachable' | 'untested'; checkedAt: string | null;
 }
 
+export const sourceStatus = { pending: '尚未刷新', success: '刷新成功', cached: '刷新失败，已使用缓存', failed: '刷新失败', disabled: '已停用' } as const
+
 export interface SubscriptionSource {
   kind?: 'url' | 'paste';
   catalogUpdatedAt?: string;

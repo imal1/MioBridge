@@ -3,20 +3,16 @@ import { EditorActions, OperationDialog } from '@/components/shared/OperationDia
 import { DetailPanel } from '@/components/shared/DetailPanel'
 import { SourceTextEditor } from '@/components/shared/SourceTextEditor'
 import { TextField } from '@/components/shared/EditorFields'
-import { Task, TaskContent, TaskItem, TaskTrigger } from '@/components/ai-elements/task'
 import { OperationAction } from '@/components/shared/OperationAction'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
 import { QueryBoundary } from '@/components/shared/QueryBoundary'
 import { apiService, type ApiResponse } from '@/lib/api'
 import { errorMessage, subscriptionErrorMessage as safeMessage } from '@/lib/errorMessage'
-import { queryKeys, useArtifacts, useStartSubscriptionJob, useSubscriptionJobs, useSubscriptionSources } from '@/lib/queries'
-import type { SubscriptionJob, SubscriptionSource } from '@/lib/types'
+import { queryKeys, useSubscriptionSources } from '@/lib/queries'
+import { sourceStatus, type SubscriptionSource } from '@/lib/types'
 
-const sourceStatus = { pending: '尚未刷新', success: '刷新成功', cached: '刷新失败，已使用缓存', failed: '刷新失败', disabled: '已停用' }
-const jobStatus = { queued: '排队中', running: '生成中', succeeded: '生成成功', partial: '部分成功', failed: '生成失败', blocked: '发布已拦截' }
-const activeJob = (job: SubscriptionJob) => job.status === 'running' || job.status === 'queued'
 const formatTime = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 
 type Editor = { kind: 'create'; paste?: boolean } | { kind: 'edit' | 'delete'; source: SubscriptionSource }
@@ -49,7 +45,7 @@ function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boole
   })
   return <div className="space-y-2">
     <div className="flex flex-wrap gap-2">
-      <OperationAction size="sm" variant="outline" disabled={!source.enabled || busy} pending={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw />{refresh.isPending ? '正在检测线路…' : '刷新线路'}</OperationAction>
+      <OperationAction size="sm" variant="outline" disabled={!source.enabled || busy} pending={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw />{refresh.isPending ? '更新中…' : '更新'}</OperationAction>
       <OperationAction size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起线路' : '查看线路'}</OperationAction>
     </div>
     {refresh.isError && <p role="alert" className="text-sm text-destructive">{safeMessage(refresh.error, '刷新线路失败')}</p>}
@@ -65,59 +61,9 @@ function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boole
   </div>
 }
 
-function GenerationPanel({ busy }: { busy: boolean }) {
-  const client = useQueryClient()
-  const jobs = useSubscriptionJobs({ refetchInterval: 3000 })
-  const artifacts = useArtifacts()
-  const start = useStartSubscriptionJob()
-  const [requestedId, setRequestedId] = useState('')
-  const [error, setError] = useState('')
-  const requestedJob = jobs.data?.find(job => job.id === requestedId)
-  const latest = requestedJob ?? jobs.data?.[0]
-  const completedId = jobs.data?.find(job => !activeJob(job))?.id
-  const requestedCompletedId = requestedJob && !activeJob(requestedJob) ? requestedJob.id : undefined
-  const running = jobs.data?.some(activeJob)
-  useEffect(() => {
-    if (!completedId && !requestedCompletedId) return
-    for (const key of [queryKeys.subscriptionSources, queryKeys.artifacts, queryKeys.status, queryKeys.clusterStatus]) {
-      void client.invalidateQueries({ queryKey: key })
-    }
-  }, [client, completedId, requestedCompletedId])
-
-  async function generate() {
-    setError('')
-    try {
-      const result = await start.mutateAsync()
-      if (!result.success || !result.data?.jobId) throw new Error(errorMessage(result.error, '无法创建生成任务'))
-      setRequestedId(result.data.jobId)
-    } catch (cause) {
-      setError(safeMessage(cause, '无法创建生成任务'))
-      // A failed preflight may already have recorded a source's first refresh error.
-      void client.invalidateQueries({ queryKey: queryKeys.subscriptionSources })
-    }
-  }
-
-  return <section className="space-y-3 border-t border-border pt-5" aria-label="本站订阅产物">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h3 className="font-semibold">本站订阅产物</h3><p className="text-sm text-muted-foreground">更新时会刷新所有已启用的外部源，并与本站节点一起重新生成订阅。客户端订阅地址可在「订阅」页复制。</p></div>
-      <OperationAction size="sm" variant="outline" pending={start.isPending || !!running} disabled={busy || jobs.isPending || jobs.isError} onClick={generate}><RefreshCw />{running || start.isPending ? '更新中…' : '更新订阅'}</OperationAction>
-    </div>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {jobs.isError && <p role="alert" className="text-sm text-destructive">无法读取任务进度。<OperationAction size="sm" variant="ghost" onClick={() => void jobs.refetch()}>重试</OperationAction></p>}
-    {latest && <p role="status" className="text-sm">{requestedJob ? '本次任务' : '最近任务'} · {jobStatus[latest.status]}{activeJob(latest) ? ` · ${latest.progress}%` : ` · ${latest.nodesGenerated} 个节点`}</p>}
-    {!!latest?.externalSources?.length && <Task defaultOpen={false}><TaskTrigger title="查看任务采集记录" /><TaskContent>
-      {latest.externalSources.map(source => <TaskItem key={source.id} className="break-words">{source.name} · {sourceStatus[source.status]} · {source.nodeCount} 个节点</TaskItem>)}
-    </TaskContent></Task>}
-    <QueryBoundary query={artifacts}>{items => <ul className="grid gap-2">{items.map(item => <li key={item.name} className="rounded-xl bg-muted px-3 py-2 text-sm">
-      <strong>{item.name}</strong><p className="text-xs text-muted-foreground">{item.exists ? `${item.valid ? '已发布' : '验证失败'} · ${item.size} B` : '尚未生成'}</p>
-      {item.updatedAt && <time className="text-xs text-muted-foreground" dateTime={item.updatedAt}>{formatTime(item.updatedAt)}</time>}
-    </li>)}</ul>}</QueryBoundary>
-  </section>
-}
-
 export default function ExternalSources() {
   const client = useQueryClient()
-  const sources = useSubscriptionSources()
+  const sources = useSubscriptionSources({ staleTime: 0 })
   const [editor, setEditor] = useState<Editor | null>(null)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
@@ -174,13 +120,12 @@ export default function ExternalSources() {
 
   return <section aria-label="外部订阅源" className="min-w-0 space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-bold">外部订阅源</h1><p className="text-sm text-muted-foreground">接入节点链接、Base64 订阅或 Clash YAML。刷新线路会更新目录并从主控检测连通性；发布时使用当前模板。</p></div>
+      <div><h1 className="text-2xl font-bold">外部订阅源</h1><p className="text-sm text-muted-foreground">接入节点链接、Base64 订阅或 Clash YAML。点击来源卡片的「更新」可获取该源的线路并检测连通性。</p></div>
       <div className="flex flex-wrap gap-2">
       <OperationAction size="sm" variant="outline" disabled={busy} onClick={event => open({ kind: 'create', paste: true }, event.currentTarget)}>粘贴节点链接</OperationAction>
       <OperationAction ref={addButton} size="sm" disabled={busy} onClick={event => open({ kind: 'create' }, event.currentTarget)}><Plus />添加外部源</OperationAction>
       </div>
     </header>
-    <GenerationPanel busy={busy} />
     {!editor && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <QueryBoundary query={sources} isEmpty={items => !items.length} empty={<p className="rounded-xl bg-muted p-5 text-sm">暂无外部订阅源。点击「添加外部源」接入第一个上游订阅。</p>}>
       {items => <ul className="grid gap-3 lg:grid-cols-2">{items.map(source => <li key={source.id} className="min-w-0"><DetailPanel contentClassName="space-y-3 p-4">

@@ -1,6 +1,6 @@
 {
   "name": "@miobridge/frontend",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Dashboard for MioBridge — sing-box to Clash converter powered by mihomo",
   "private": true,
   "packageManager": "bun@1.4.5",

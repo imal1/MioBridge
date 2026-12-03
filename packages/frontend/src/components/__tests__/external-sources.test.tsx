@@ -97,18 +97,25 @@ describe('ExternalSources', () => {
     expect(remove).toHaveBeenCalledWith(source.id)
   })
 
-  it('refreshes source results on rejected preflight and shows the first failure without exposing URLs', async () => {
-    vi.spyOn(apiService, 'startSubscriptionJob').mockImplementation(async () => {
-      vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [{ ...source, status: 'failed', error: `解析失败 ${secretUrl}` }] }))
-      throw new Error(`无法读取 ${secretUrl}`)
+  it('updates only the selected source without starting a generation job', async () => {
+    const backup = { ...source, id: 's2', name: '第二个来源' }
+    vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [source, backup] }))
+    const refresh = vi.spyOn(apiService, 'refreshSubscriptionSource').mockImplementation(async () => {
+      const updated = { ...backup, status: 'success' as const }
+      vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [source, updated] }))
+      return ok({ source: updated, lines: [] })
     })
+    vi.spyOn(apiService, 'getSubscriptionSourceLines').mockResolvedValue(ok({ lines: [] }))
+    const generate = vi.spyOn(apiService, 'startSubscriptionJob')
     renderWithClient(<ExternalSources />)
-    await screen.findByText(/暂无外部订阅源/)
-    click('更新订阅')
-    const row = within(await screen.findByRole('listitem'))
-    expect(row.getByText('刷新失败')).toBeDefined()
-    expect(row.getByText(/解析失败/)).toBeDefined()
-    expect(row.getByText('尚无成功记录')).toBeDefined()
-    expect(document.body.textContent).not.toContain('test-secret')
+    const cards = await screen.findAllByRole('listitem')
+    fireEvent.click(within(cards[1]!).getByRole('button', { name: '更新' }))
+    await within(cards[1]!).findByText('刷新成功')
+    expect(within(cards[0]!).getByText('尚未刷新')).toBeDefined()
+    expect(refresh.mock.calls).toEqual([[backup.id]])
+    expect(generate).not.toHaveBeenCalled()
+    expect(apiService.getSubscriptionJobs).not.toHaveBeenCalled()
+    expect(apiService.getArtifacts).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /生成订阅|更新订阅/ })).toBeNull()
   })
 })
