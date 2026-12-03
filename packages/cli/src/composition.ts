@@ -4,7 +4,6 @@ import { execFile } from 'node:child_process';
 import { CLI_VERSION } from './command.js';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -80,9 +79,9 @@ function createProcessRunner(env: Record<string, string | undefined>) {
 function createKernelFileSystem() {
   return {
     async exists(file: string) { try { await access(file); return true; } catch { return false; } },
-    async mkdir(directory: string) { await mkdir(directory, { recursive: true }); },
+    async mkdir(directory: string) { await mkdir(directory, { recursive: true, mode: 0o700 }); },
     readFile: (file: string) => readFile(file, 'utf8'),
-    async writeFile(file: string, content: string) { await writeFile(file, content, 'utf8'); },
+    async writeFile(file: string, content: string) { await writeFile(file, content, { encoding: 'utf8', mode: 0o600 }); },
     async remove(file: string) { await rm(file, { recursive: true, force: true }); },
   };
 }
@@ -131,7 +130,7 @@ export function createNodeCore(options: NodeCoreOptions = {}): NodeCoreCompositi
   const remote = options.remote ?? aggregation;
   const installedMihomo = new MihomoAdapter({
     paths, process: processRunner, fs: createKernelFileSystem(), logger,
-    runtimeDir: join(tmpdir(), 'miobridge-mihomo'), configuredPath: config.mihomoPath,
+    runtimeDir: paths.managedPath('mihomo'), configuredPath: config.mihomoPath,
     ...(env.MIOBRIDGE_MIHOMO_PATH ? { envPath: env.MIOBRIDGE_MIHOMO_PATH } : {}),
   });
   const mihomo = options.mihomo ?? installedMihomo;

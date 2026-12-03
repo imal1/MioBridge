@@ -49,6 +49,7 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
     await page.goto(origin + '/manage');
     await page.getByRole('link', { name: /订阅模板/ }).click();
     await expect(page.getByText('已选 1 / 2 条线路')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole('checkbox', { name: '选择远端测试源的全部线路' }).click();
     await expect(page.getByText('已选 2 / 2 条线路')).toBeVisible();
     await page.getByRole('tab', { name: '规则', exact: true }).click();

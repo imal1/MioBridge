@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { ClashProxy } from '../kernels/mihomoAdapter.js';
+import { MihomoAdapter, type ClashProxy } from '../kernels/mihomoAdapter.js';
 import type { StateStore } from '../state/stateStore.js';
 import { fetchExternalSubscription, SubscriptionReadError, validateExternalUrl } from './externalFetch.js';
 import { parseExternalSubscription } from './externalParser.js';
-import { identifyLines, lineCandidates, reconcileLines, type ExternalLine, type ExternalLineProbe, type LineHealth, type StoredLine } from './externalLines.js';
+import { identifyLines, legacyConnectionKey, lineCandidates, reconcileLines, type ExternalLine, type ExternalLineProbe, type LineHealth, type StoredLine } from './externalLines.js';
 import type { CollectedProxySource } from './sources.js';
 
 export interface ExternalSource {
@@ -16,7 +16,7 @@ export interface ExternalSource {
 }
 interface StoredSource extends ExternalSource {
   url: string; deleted?: true; content?: string; lines?: StoredLine[]; removedIds?: string[]; refreshToken?: string;
-  acceptedAt?: string | null; revision: string; legacyRevision?: string; acceptedUrls: string[]; acceptedClashProxies?: ClashProxy[] }
+  legacyPublishedIds?: Record<string, string>; acceptedAt?: string | null; revision: string; legacyRevision?: string; acceptedUrls: string[]; acceptedClashProxies?: ClashProxy[] }
 export interface ExternalRead { id: string; revision: string; attemptedAt: string; usedCache?: boolean; freshUrls?: string[]; freshClashProxies?: ClashProxy[] }
 const storageKey = 'external-subscriptions/sources.json';
 type PersistedSource = StoredSource | (Omit<StoredSource, 'acceptedUrls'> & { urls: string[] });
@@ -255,8 +255,11 @@ export class ExternalSourceService {
     try {
       const parsed = await this.loadContent(source);
       skipReasons = parsed.skipReasons;
+      if (skipReasons.length) {
+        throw new SubscriptionReadError(`上游解析未完成，已保留线路目录：${skipReasons.map(item => item.reason).join('、')}`);
+      }
       if (!parsed.empty && !parsed.urls.length && !parsed.clashProxies.length) {
-        throw new SubscriptionReadError(skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点');
+        throw new SubscriptionReadError('订阅中没有代理节点');
       }
       lines = reconcileLines(parsed.urls, parsed.clashProxies, source.lines ?? []);
       if (this.probe && lines.length) {
@@ -270,7 +273,7 @@ export class ExternalSourceService {
     } catch (cause) {
       error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败';
     }
-    const result = await this.mutate(sources => {
+    const commit = (published: CollectedProxySource[] = []) => this.mutate(sources => {
       const current = sources.find(item => item.id === id && !item.deleted);
       if (!current || current.revision !== source.revision || current.refreshToken !== token) throw new Error('来源在刷新期间已变更，请重新刷新');
       delete current.refreshToken;
@@ -282,6 +285,7 @@ export class ExternalSourceService {
       current.status = error ? 'failed' : 'success';
       if (lines) {
         // Invalidate preflight snapshots that still carry the previous credentials or deleted lines.
+        if (current.lines === undefined) this.adoptLegacyPublication(current, published, lines);
         current.revision = randomUUID();
         if (current.acceptedAt === undefined) current.acceptedAt = current.lastSuccessAt;
         current.catalogUpdatedAt = started;
@@ -291,9 +295,52 @@ export class ExternalSourceService {
       }
       return { source: summary(current), lines: this.summaryLines(current) };
     });
+    // The first catalog adopts the last actual publication. Use generation's lock order
+    // so the artifact and its source metadata cannot be between commits while read.
+    const result = lines && source.lines === undefined ? await this.state.withLock('subscription-publication', async () => {
+      const published = JSON.parse(await this.state.get('artifact-state/sources.json') ?? '[]') as CollectedProxySource[];
+      return commit(published);
+    }) : await commit();
     await this.notifyRemovals();
     return result;
   }
+
+  private adoptLegacyPublication(source: StoredSource, published: CollectedProxySource[], lines: StoredLine[]) {
+    source.legacyRevision ??= source.revision;
+    const prior = published.filter(item => item.kernel === 'external' && !item.lineId && (item.externalSourceId
+      ? item.externalSourceId === source.id : item.nodeId === `external:${source.legacyRevision}`));
+    const candidates = prior.flatMap(item => {
+      const proxy = item.clashProxy ?? MihomoAdapter.parseProxyUri(item.url);
+      return proxy ? [{ proxy }] : [];
+    });
+    if (!candidates.length) return;
+    const ids: Record<string, string> = {};
+    const removed = new Set(source.removedIds);
+    for (const line of identifyLines(candidates, lines)) {
+      const key = legacyConnectionKey(line.proxy);
+      const id = line.previous?.id ?? ids[key] ?? randomUUID();
+      ids[key] = id;
+      if (!line.previous) removed.add(id);
+    }
+    source.legacyPublishedIds = ids;
+    source.removedIds = [...removed];
+  }
+
+  async restorePublishedIds(previous: CollectedProxySource[]): Promise<CollectedProxySource[]> {
+    if (!previous.some(item => item.kernel === 'external' && !item.lineId)) return previous;
+    const owners = (await this.read()).filter(source => source.legacyPublishedIds);
+    if (!owners.length) return previous;
+    const byId = new Map(owners.map(source => [source.id, source]));
+    const byRevision = new Map(owners.map(source => [`external:${source.legacyRevision}`, source]));
+    return previous.map(item => {
+      if (item.kernel !== 'external' || item.lineId) return item;
+      const owner = item.externalSourceId ? byId.get(item.externalSourceId) : byRevision.get(item.nodeId);
+      const proxy = owner && (item.clashProxy ?? MihomoAdapter.parseProxyUri(item.url));
+      const lineId = proxy && owner?.legacyPublishedIds?.[legacyConnectionKey(proxy)];
+      return lineId ? { ...item, lineId } : item;
+    });
+  }
+
   async activeVersions() {
     return (await this.read()).filter(s => s.enabled).map(({ id, revision, legacyRevision }) => ({ id, revision, legacyRevision }));
   }

@@ -79,10 +79,11 @@ function lineKey(source: CollectedProxySource, proxy: ClashProxy, includeCredent
   return 'server:' + createHash('sha256').update(serialized).digest('hex');
 }
 
-function tagManaged(sources: readonly CollectedProxySource[]): CollectedProxySource[] {
+function tagManaged(sources: readonly CollectedProxySource[], requireConvertible: boolean): CollectedProxySource[] {
   const lines = sources.flatMap<{ source: CollectedProxySource; proxy: ClashProxy | null; id: string | undefined }>(source => {
     if (source.kernel === 'external') return [{ source, proxy: null, id: source.lineId }];
     const proxy = proxyOf(source);
+    if (!proxy && requireConvertible) throw new Error('纳管服务器含有无法转换的代理线路');
     return proxy ? [{ source, proxy, id: lineKey(source, proxy, false) }] : [];
   });
   const credentials = new Map<string, Set<string>>();
@@ -100,9 +101,9 @@ function tagManaged(sources: readonly CollectedProxySource[]): CollectedProxySou
 interface NamedLine { line: TemplateLine; source: CollectedProxySource }
 
 function catalog(candidates: CollectedProxySource[], rows: ExternalCatalogRow[], groups: string[],
-  priorNames: Record<string, string>, removed: Set<string>): NamedLine[] {
+  priorNames: Record<string, string>, removed: Set<string>, requireConvertible: boolean): NamedLine[] {
   const external = new Map(rows.map(row => [row.id, row]));
-  const tagged = tagManaged(candidates).filter(source => source.kernel !== 'external' || external.has(source.lineId!));
+  const tagged = tagManaged(candidates, requireConvertible).filter(source => source.kernel !== 'external' || external.has(source.lineId!));
   const present = new Set(tagged.map(source => source.lineId));
   // A temporary outage must not let a different line claim a name still used by the saved template.
   const dormantNames = Object.entries(priorNames).filter(([id]) => !present.has(id) && !removed.has(id)).map(([, name]) => name);
@@ -131,9 +132,7 @@ function groupNames(data: Record<string, unknown>): string[] {
 function decode(data: Record<string, unknown>, lines: TemplateLine[], packs: ReturnType<typeof buildRulePacks>): TemplateDraft {
   const { names, overrides } = metadata(data);
   // Resolve the names actually written to the file, even if two current lines have swapped their export suffixes.
-  const known = new Map(lines.map(line => [line.id, line.name]));
-  for (const [id, name] of Object.entries(names)) known.set(id, name);
-  const references = [...known].map(([id, name]) => ({ id, name }));
+  const references = [...lines, ...Object.entries(names).map(([id, name]) => ({ id, name }))];
   return { ...decodePolicy(data, references, packs), overrides };
 }
 
@@ -157,14 +156,16 @@ function applyDraft(draft: TemplateDraft, entries: NamedLine[], removed: Set<str
       throw new Error('已选择的线路依赖未勾选的代理，请一并勾选');
     }
   }
-  const excluded = new Set([...removed, ...lines.filter(line => !line.selected).map(line => line.id)]);
+  const excluded = new Set([...removed, ...Object.keys(overrides).filter(id => overrides[id] === false)]);
   const groups = draft.groups.map(group => {
     if (!record(group) || !Array.isArray(group.members)) throw new Error('策略组格式无效');
     return { ...group, members: group.members.filter(member => !excluded.has(member)) };
   });
   const normalized = { ...draft, overrides, groups };
-  const dormant = Object.entries(priorNames)
-    .filter(([id]) => !available.has(id) && !removed.has(id)).map(([id, name]) => ({ id, name }));
+  const dormant = [
+    ...lines.filter(line => !line.selected && !excluded.has(line.id)),
+    ...Object.entries(priorNames).filter(([id]) => !available.has(id) && !excluded.has(id)).map(([id, name]) => ({ id, name })),
+  ];
   const dormantIds = new Set(dormant.map(line => line.id));
   const visibleGroups = groups.map(group => ({ ...group, members: group.members.filter(member => !dormantIds.has(member)) }));
   const policy = compilePolicy({ ...normalized, groups: visibleGroups }, selected, latest, packs, defaults);
@@ -202,7 +203,7 @@ export class TemplateEditor {
       const latest = user ?? { ...system, doc: system.doc.clone() };
       const draftGroupNames = input && Array.isArray(input.groups) ? input.groups.flatMap(g => g?.enabled && typeof g.name === 'string' ? [g.name] : []) : groupNames(latest.data);
       const removed = new Set(removedIds);
-      const entries = catalog([...managed, ...external], rows, draftGroupNames, metadata(latest.data).names, removed);
+      const entries = catalog([...managed, ...external], rows, draftGroupNames, metadata(latest.data).names, removed, Boolean(input));
       const lines = entries.map(entry => entry.line);
       const draft = input ?? decode(latest.data, lines, packs);
       const applied = applyDraft(draft, entries, removed, latest.data, packs, system.data, Boolean(input));
@@ -272,7 +273,7 @@ export class TemplateEditor {
     }
     const system = await this.defaults();
     const packs = buildRulePacks(system.data);
-    const entries = catalog(candidates, rows, groupNames(user.data), metadata(user.data).names, new Set(removedIds));
+    const entries = catalog(candidates, rows, groupNames(user.data), metadata(user.data).names, new Set(removedIds), true);
     const draft = decode(user.data, entries.map(entry => entry.line), packs);
     // A transient source outage can withhold a line without removing it from the template on disk.
     const present = new Set(entries.map(entry => entry.line.id));

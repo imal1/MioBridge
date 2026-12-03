@@ -34,7 +34,7 @@ export function LinesEditor({ lines, draft, onChange }: LinesProps) {
     for (const line of changed) {
       if (value === null) delete overrides[line.id]
       else overrides[line.id] = value
-      if (!(value ?? line.defaultSelected)) removed.add(line.id)
+      if (value === false) removed.add(line.id)
     }
     const groups = removed.size ? draft.groups.map(group => ({
       ...group, members: group.members.filter(member => !removed.has(member)),

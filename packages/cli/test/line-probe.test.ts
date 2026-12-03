@@ -35,7 +35,8 @@ createServer((req, res) => {
 }).listen(cfg['external-controller-unix']);
 `, { mode: 0o700 });
     const probe = createLineProbe(async () => executable);
-    const result = await probe([line('works'), line('wrong-status'), line('timeout'), line('internal', '127.0.0.1')]);
-    expect(Object.fromEntries(result)).toEqual({ works: 'reachable', 'wrong-status': 'unreachable', timeout: 'unreachable', internal: 'untested' });
+    const limited = { id: 'limited', proxy: { ...line('works').proxy, type: 'hysteria2', up: '20 Mbps', down: '50 Mbps' } };
+    const result = await probe([limited, line('works'), line('wrong-status'), line('timeout'), line('internal', '127.0.0.1')]);
+    expect(Object.fromEntries(result)).toEqual({ limited: 'reachable', works: 'reachable', 'wrong-status': 'unreachable', timeout: 'unreachable', internal: 'untested' });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

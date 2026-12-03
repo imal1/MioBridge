@@ -122,6 +122,7 @@ describe('kernel adapters', () => {
     const adapter = new MihomoAdapter({ paths, process, fs, logger, runtimeDir: '/runtime' });
     const output = await adapter.convertToClashByContent('vless://id@example.com:443?type=tcp&security=tls#node');
     const tempConfig = process.calls.at(-1)!.args[4]!;
+    expect(fs.directories.has('/runtime')).toBe(true);
     expect(tempConfig).toMatch(/mihomo[/\\]temp-config-[a-f0-9-]+\.yaml$/);
     expect(YAML.parse(output).proxies[0]).toMatchObject({ name: 'node', type: 'vless' });
     expect(fs.files.get(paths.templateFile)).toBe(defaultMihomoTemplate);

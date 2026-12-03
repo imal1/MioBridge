@@ -30,7 +30,10 @@ export interface SubscriptionPreflight {
   readonly blockingErrors: readonly string[];
 }
 export interface LocalSourceCollector { isAvailable(): Promise<boolean>; extractNodeUrls(): Promise<string[]> }
-export interface RemoteSourceCollector { collectRemoteNodeSources(): Promise<SourceCollection> }
+export interface RemoteSourceCollector {
+  collectRemoteNodeSources(): Promise<SourceCollection>;
+  readCachedRemoteNodeSources?(): Promise<CollectedProxySource[]>;
+}
 interface ClashRenderer {
   convertToClashByContent(content: string): Promise<string>;
   convertToClashByProxies?(proxies: ClashProxy[]): Promise<string>;
@@ -113,9 +116,12 @@ export class ArtifactService {
     return collected;
   }
 
-  async managedSources(): Promise<CollectedProxySource[]> {
+  async templateSources(): Promise<CollectedProxySource[]> {
     const warnings: string[] = [];
-    return this.extract(await this.collectManaged(warnings), warnings);
+    const local: CollectedProxySource[] = [];
+    await this.collectLocal(local, warnings);
+    const remote = await this.options.remote.readCachedRemoteNodeSources?.() ?? [];
+    return this.extract([...local, ...remote], warnings);
   }
 
   async preflight(): Promise<SubscriptionPreflight> {
@@ -174,8 +180,10 @@ export class ArtifactService {
     if (blockingErrors.length) throw new Error(blockingErrors.join('；'));
     const previousRaw = await this.options.state?.get('artifact-state/sources.json');
     let previousSources: CollectedProxySource[];
-    if (previousRaw) previousSources = JSON.parse(previousRaw) as CollectedProxySource[];
-    else {
+    if (previousRaw) {
+      previousSources = JSON.parse(previousRaw) as CollectedProxySource[];
+      if (this.options.external) previousSources = await this.options.external.restorePublishedIds(previousSources);
+    } else {
       // Upgrades must protect artifacts published before source metadata existed.
       const legacy = await readFile(join(this.options.config.staticDir, 'raw.txt'), 'utf8').catch(error => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';

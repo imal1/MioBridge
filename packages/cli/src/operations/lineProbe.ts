@@ -15,7 +15,7 @@ const protocols = new Set(['vless', 'vmess', 'trojan', 'ss', 'ssr', 'hysteria2',
 const connectionFields = new Set(('name type server port username password uuid token cipher alterId alter-id flow network tls udp tfo ' +
   'servername sni skip-cert-verify alpn client-fingerprint fingerprint encryption packet-encoding xudp packet-addr ' +
   'ws-opts grpc-opts reality-opts http-opts h2-opts smux udp-over-tcp udp-relay-mode congestion-controller ' +
-  'disable-sni reduce-rtt ports hop-interval obfs obfs-password protocol protocol-param obfs-param ' +
+  'disable-sni reduce-rtt up down ports hop-interval obfs obfs-password protocol protocol-param obfs-param ' +
   'ip ipv6 private-key public-key pre-shared-key reserved mtu').split(' '));
 
 async function pinned(entry: Entry) {

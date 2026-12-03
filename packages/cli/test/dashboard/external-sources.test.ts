@@ -136,3 +136,59 @@ it('refreshes a pasted source through the admin API independently of publication
     expect(fetch).not.toHaveBeenCalled();
   } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+it.each(['remove', 'rotate'] as const)('migrates published lines without IDs on the first explicit %s refresh', async change => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-source-upgrade-'));
+  const original = 'trojan://one-old@one.example:443#One\ntrojan://two-old@two.example:443#Two';
+  const feed = vi.fn(async () => original);
+  const open = () => createNodeCore({ env: { MIOBRIDGE_CONFIG_DIR: root, PATH: '' }, fetchExternalSubscription: feed,
+    probeExternalLines: async lines => new Map(lines.map(line => [line.id, 'reachable'])),
+    local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
+    remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) } });
+  try {
+    const old = open();
+    await writeFile(old.paths.templateFile, 'proxy-groups: [{name: Select, type: select, proxies: [__MIOBRIDGE_NODES__]}]\nrules: ["MATCH,Select"]\n');
+    const source = await old.core.externalSources.create({ name: 'old feed', url: 'https://feed.example/sub' });
+    await old.core.updateSubscription();
+    expect(await old.core.externalSources.catalog()).toEqual([]);
+    const restarted = open();
+    feed.mockResolvedValue(change === 'remove' ? 'proxies: []' : original.replace('one-old', 'one-new').replace('two-old', 'two-new'));
+    await restarted.core.externalSources.refresh(source.id);
+    if (change === 'rotate') feed.mockRejectedValue(new Error('timeout'));
+    const fresh = open();
+    const report = await fresh.core.preflightSubscription();
+    expect(report).toMatchObject({ ready: true, nodesEstimated: change === 'remove' ? 0 : 2 });
+    const result = await fresh.core.updateSubscription({ snapshot: report.snapshot! });
+    expect(result).toMatchObject({ success: true, diff: { added: [], removed: [] } });
+    const output = YAML.parse(await readFile(join(old.paths.dataDir, 'clash.yaml'), 'utf8'));
+    expect(output.proxies.map((line: { password: string }) => line.password)).toEqual(change === 'remove' ? [] : ['one-new', 'two-new']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('preserves saved group membership and overrides when an explicit refresh is only partially parseable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-source-partial-'));
+  const good = 'trojan://one@one.example:443#One';
+  const feed = vi.fn(async () => good + '\ntrojan://two@two.example:443#Two');
+  const { paths, core } = createNodeCore({ env: { MIOBRIDGE_CONFIG_DIR: root, PATH: '' }, fetchExternalSubscription: feed,
+    probeExternalLines: async lines => new Map(lines.map(line => [line.id, 'reachable'])),
+    local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
+    remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) } });
+  try {
+    await writeFile(paths.templateFile, 'proxy-groups: [{name: Select, type: select, proxies: [__MIOBRIDGE_NODES__]}]\nrules: ["MATCH,Select"]\n');
+    const source = await core.externalSources.create({ name: 'test', url: 'https://feed.example/sub' });
+    const first = await core.externalSources.refresh(source.id);
+    const second = first!.lines.find(line => line.name === 'Two')!;
+    const { draft } = await core.templateEditor.read();
+    draft.overrides[second.id] = true;
+    draft.groups[0]!.members = [second.id];
+    await core.templateEditor.save(draft);
+    const userPath = join(root, 'template.user.yaml');
+    const saved = await readFile(userPath, 'utf8');
+    feed.mockResolvedValue(good + '\nunsupported://two@two.example:443#Two');
+    const failed = await core.externalSources.refresh(source.id);
+    expect(failed?.source).toMatchObject({ status: 'failed', skippedCount: 1, error: expect.stringContaining('协议') });
+    expect(failed?.lines).toEqual(first?.lines);
+    expect(await core.externalSources.confirmedRemovedLineIds()).toEqual([]);
+    expect(await readFile(userPath, 'utf8')).toEqual(saved);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

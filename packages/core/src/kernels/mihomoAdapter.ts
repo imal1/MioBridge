@@ -181,6 +181,13 @@ export class MihomoAdapter {
         members.items.splice(index, 1, ...names.map(name => document.createNode(name)));
         placeholders += 1;
       }
+      // Mihomo rejects a static group with no members. Its dynamic group syntax accepts
+      // an empty result. This filter cannot match any proxy, including future additions.
+      if (edited && !members.items.length && !group.has('use') &&
+          !['include-all', 'include-all-proxies', 'include-all-providers'].some(key => group.get(key) === true)) {
+        group.set('include-all-proxies', true);
+        group.set('filter', 'a^');
+      }
     }
     if (!edited && placeholders === 0) {
       throw new Error(`Mihomo 模板至少需要一个 ${NODE_PLACEHOLDER} 节点占位符`);
@@ -267,7 +274,8 @@ export class MihomoAdapter {
     if (!executable) { this.options.logger.warn('mihomo 不可用，跳过 Clash 配置校验'); return; }
     const configDir = this.options.paths.managedPath('mihomo');
     const temp = join(configDir, 'temp-config-' + randomUUID() + '.yaml');
-    await this.options.fs.mkdir(configDir);
+    await this.options.fs.mkdir(this.options.runtimeDir);
+    if (configDir !== this.options.runtimeDir) await this.options.fs.mkdir(configDir);
     await this.options.fs.writeFile(temp, config);
     // 首次校验需下载 geodata（GEOSITE/GEOIP 规则的前置），30s 常不够；下载完成后有缓存，后续校验秒回。
     try { await this.options.process.run(executable, ['-d', this.options.runtimeDir, '-t', '-f', temp], this.processOptions(120_000)); }

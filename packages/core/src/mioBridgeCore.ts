@@ -44,7 +44,7 @@ export class MioBridgeCore {
     this.config = new ConfigService(this.yaml, options.paths, options.metadata.version);
     this.notifications = new WebhookService(options.state, () => this.config.getFullConfig().notifications?.webhook);
     const config = this.config.getConfig();
-    this.templateEditor = new TemplateEditor(options.paths, options.state, () => this.artifacts.managedSources(), this.externalSources,
+    this.templateEditor = new TemplateEditor(options.paths, options.state, () => this.artifacts.templateSources(), this.externalSources,
       async (source, proxies) => {
         const renderer = await options.mihomo.prepareTemplate?.(source);
         if (renderer?.convertToClashByProxies) await renderer.convertToClashByProxies(proxies);

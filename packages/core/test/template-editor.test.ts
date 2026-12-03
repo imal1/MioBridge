@@ -112,7 +112,77 @@ describe('Dashboard template editor', () => {
     expect(await readFile(user, 'utf8')).not.toContain(kept.id);
     expect(await artifacts.preflight()).toMatchObject({ nodesEstimated: 0, ready: true });
     await artifacts.updateSubscription();
-    expect(await published()).toMatchObject({ proxies: [], 'proxy-groups': [{ proxies: [] }] });
+    const emptyGroup = (await published())['proxy-groups'][0];
+    expect(emptyGroup.proxies).toEqual([]);
+    expect(emptyGroup['include-all-proxies']).toBe(true);
+    expect(new RegExp(emptyGroup.filter).test('an unrelated line')).toBe(false);
+    expect(YAML.parse(await readFile(user, 'utf8'))['proxy-groups'][0]).not.toHaveProperty('include-all-proxies');
+  });
+
+  it('resolves an on-disk group to its original line when a new line takes its old name', async () => {
+    const { paths } = await fixture();
+    const state = new FileStateStore(paths);
+    let feed = 'trojan://old@one.example:443#Original';
+    const external = new ExternalSourceService(state, async () => feed, undefined,
+      async lines => new Map(lines.map(({ id }) => [id, 'reachable'])));
+    const source = await external.create({ name: 'feed', url: 'https://feed.example/sub' });
+    await external.refresh(source.id);
+    const editor = new TemplateEditor(paths, state, async () => [], external);
+    const before = await editor.read();
+    const id = before.lines[0]!.id;
+    await editor.save({ ...before.draft, groups: [{ name: 'Routes', type: 'select', enabled: true, members: [id] }] });
+    feed = 'trojan://new@one.example:443#Renamed\ntrojan://another@two.example:443#Original';
+    await external.refresh(source.id);
+    const after = await editor.read();
+    expect(after.draft.groups[0]?.members).toEqual([id]);
+    expect(YAML.parse(after.preview)['proxy-groups'][0].proxies).toEqual(['Renamed']);
+  });
+
+  it('blocks publication when a managed snapshot contains a proxy that cannot be converted', async () => {
+    const { editor, paths } = await fixture();
+    await editor.save((await editor.read()).draft);
+    const service = new ArtifactService({
+      config: { staticDir: paths.dataDir, logDir: paths.logDir, backupDir: paths.backupDir, clashFilename: 'clash.yaml' },
+      logger: { debug() {}, info() {}, warn() {}, error() {} }, templateEditor: editor,
+      local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
+      remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
+      clash: { checkHealth: async () => false, convertToClashByContent: async () => 'proxies: []',
+        convertToClashByProxies: async proxies => YAML.stringify({ proxies }) } });
+    await service.ensureDirectories();
+    const published = join(paths.dataDir, 'clash.yaml');
+    await writeFile(published, 'previous artifact');
+    const snapshot = { sources: ['trojan://pw@ok.example:443#ok','ssr://token@bad.example:443#bad']
+      .map(url => ({ nodeId: 'remote', kernel: 'xray' as const, location: '', url })), errors: [] };
+    await expect(service.updateSubscription({ snapshot })).rejects.toThrow('无法转换');
+    expect(await readFile(published,'utf8')).toBe('previous artifact');
+  });
+
+  it('keeps group membership while an automatically selected line is temporarily unreachable', async () => {
+    const { paths } = await fixture();
+    const state = new FileStateStore(paths);
+    let health: 'reachable' | 'unreachable' = 'reachable';
+    const external = new ExternalSourceService(state, async () => 'trojan://one@one.example:443#Line', undefined,
+      async lines => new Map(lines.map(({ id }) => [id, health])));
+    const source = await external.create({ name: 'feed', url: 'https://feed.example/sub' });
+    await external.refresh(source.id);
+    const editor = new TemplateEditor(paths, state, async () => [], external);
+    const view = await editor.read();
+    const members = [view.lines[0]!.id];
+    const groups = [{ name: 'Routes', type: 'select', enabled: true, members }];
+    await editor.save({ ...view.draft, groups });
+    health = 'unreachable';
+    await external.refresh(source.id);
+    const offline = await editor.read();
+    expect(offline.lines[0]?.selected).toBe(false);
+    expect(offline.draft.groups[0]?.members).toEqual(members);
+    const saved = await editor.save({ ...offline.draft, rules: ['DOMAIN,keep.example,DIRECT'] });
+    expect(YAML.parse(saved.preview)['proxy-groups'][0].proxies).toEqual([]);
+    expect((await editor.publication(await external.catalogSources()))?.sources).toEqual([]);
+    health = 'reachable';
+    await external.refresh(source.id);
+    const online = await editor.read();
+    expect(online.draft.groups[0]?.members).toEqual(members);
+    expect(YAML.parse(online.preview)['proxy-groups'][0].proxies).toEqual(['Line']);
   });
 
   it('preserves same-name group ownership across temporarily disabled sources and saves', async () => {

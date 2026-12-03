@@ -63,6 +63,17 @@ it('同名线路可分别覆盖、恢复自动或按来源批量选择', async (
   await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.objectContaining({ overrides: { second: true } })))
 })
 
+it('检测不通时恢复自动选择仍然保留原组归属', async () => {
+  const groups = [{ ...draft.groups[0]!, members: ['second'] }]
+  vi.spyOn(apiService, 'readTemplate').mockResolvedValue(ok({ ...view, draft: { ...draft, groups, overrides: { second: true } } }))
+  const preview = vi.spyOn(apiService, 'previewTemplate').mockResolvedValue(ok(view))
+  renderWithClient(<MemoryRouter><TemplateEditorPage /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: /恢复东京.*trojan.*自动选择/ }))
+  expect(screen.getByRole('checkbox', { name: /东京.*trojan/ })).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: '校验并预览' }))
+  await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.objectContaining({ overrides: {}, groups })))
+})
+
 it('新建策略组只分配已选线路，重置组前提示覆盖范围', async () => {
   vi.spyOn(apiService, 'readTemplate').mockResolvedValue(ok(view))
   const preview = vi.spyOn(apiService, 'previewTemplate').mockResolvedValue(ok(view))

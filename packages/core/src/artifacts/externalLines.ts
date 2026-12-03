@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { MihomoAdapter, type ClashProxy } from '../kernels/mihomoAdapter.js';
 
 export type LineHealth = 'reachable' | 'unreachable' | 'untested';
@@ -23,6 +23,10 @@ function connection(proxy: ClashProxy, includeCredentials: boolean): string {
 }
 
 type Candidate = Pick<StoredLine, 'proxy' | 'url'>;
+
+export function legacyConnectionKey(proxy: ClashProxy): string {
+  return createHash('sha256').update(connection(proxy, true)).digest('hex');
+}
 
 export function lineCandidates(urls: readonly string[], proxies: readonly ClashProxy[]): Candidate[] {
   const candidates: Candidate[] = [];
