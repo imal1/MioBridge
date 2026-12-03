@@ -1,3 +1,4 @@
+import ThemeToggle from './components/ThemeToggle';
 import { AuthGate } from './components/AuthGate';
 import React, { Suspense, lazy } from 'react';
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
@@ -94,10 +95,15 @@ export function App() {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <AuthGate><AppProvider>
+        {import.meta.env.MODE === 'static-preview' ? (
+          <main className="mx-auto max-w-7xl p-4">
+            <div className="flex justify-end"><ThemeToggle /></div>
+            <Suspense fallback={<PageLoader />}><Dashboard staticPreview /></Suspense>
+          </main>
+        ) : <AuthGate><AppProvider>
           <AnimatedRoutes />
           <Toaster richColors position="top-center" />
-        </AppProvider></AuthGate>
+        </AppProvider></AuthGate>}
       </QueryClientProvider>
     </ThemeProvider>
   );

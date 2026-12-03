@@ -1,8 +1,9 @@
+import { EndpointDisclosure } from '@/components/shared/EndpointDisclosure'
 import { OperationNotice } from '@/components/shared/OperationNotice'
 import { DetailPanel } from '@/components/shared/DetailPanel'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { useMemo, useState } from 'react'
-import { ChevronDown, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react'
+import { CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react'
 import { Terminal, TerminalContent } from '@/components/ai-elements/terminal'
 import { toast } from 'sonner'
 import { useOpenApi } from '@/lib/queries'
@@ -69,7 +70,6 @@ function curlFor(endpoint: ApiEndpoint, serverUrl?: string) {
   return `curl -fsS -X ${endpoint.method}${hasJson ? " -H 'Content-Type: application/json' --data '<request-body>'" : ''} '${url}'`
 }
 
-const METHOD_COLOR: Record<string, string> = { GET: 'var(--primary)', POST: 'var(--info)', PATCH: 'var(--warning)', PUT: 'var(--warning)', DELETE: 'var(--danger)' }
 
 export default function ApiDocsPage() {
   const [open, setOpen] = useState<string | null>(null)
@@ -117,15 +117,8 @@ export default function ApiDocsPage() {
                 const panelId = 'api-endpoint-' + encodeURIComponent(key)
                 return (
                   <div key={key} className="border-t border-border">
-                    <OperationAction
-                      variant="ghost" onClick={() => setOpen(isOpen ? null : key)} aria-expanded={isOpen} aria-controls={isOpen ? panelId : undefined}
-                      className="h-auto w-full justify-start whitespace-normal rounded-lg px-4 py-2.5 text-left"
-                    >
-                      <span className="inline-flex min-w-12 justify-center rounded-full bg-secondary px-3 py-1 font-mono text-xs font-semibold" style={{ color: METHOD_COLOR[endpoint.method] }}>{endpoint.method}</span>
-                      <code className="min-w-0 break-all text-xs">{endpoint.path}</code>
-                      <span className="ml-auto hidden text-xs text-muted-foreground md:inline">{endpoint.summary}</span>
-                      <ChevronDown aria-hidden="true" className={isOpen ? 'ml-auto rotate-180 md:ml-0' : 'ml-auto md:ml-0'} />
-                    </OperationAction>
+                    <EndpointDisclosure method={endpoint.method} path={endpoint.path} summary={endpoint.summary}
+                      open={isOpen} panelId={panelId} onToggle={() => setOpen(isOpen ? null : key)} />
                     {isOpen && (
                       <div id={panelId} className="space-y-2 px-4 pb-3">
                         {endpoint.description && <p className="text-sm text-muted-foreground">{endpoint.description}</p>}

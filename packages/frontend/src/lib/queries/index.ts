@@ -3,7 +3,7 @@ import { apiService } from '@/lib/api'
 import { subscriptionErrorMessage } from '@/lib/errorMessage'
 import { queryKeys } from './keys'
 import type {
-  ArtifactState, ClusterStatus, ComponentDeployStatus, ComponentState,
+  ArtifactState, ConfigFieldDefinition, ClusterStatus, ComponentDeployStatus, ComponentState,
   MetricsSnapshot, MetricsSummary, SubscriptionJob, SubscriptionPolicy, SubscriptionPreflight, SubscriptionSource,
 } from '@/lib/types'
 
@@ -112,8 +112,7 @@ export function useArtifacts(options?: Extra<ArtifactState[]>) {
   })
 }
 
-type SchemaField = { path: string; type: string; restartRequired: boolean; minimum?: number; maximum?: number; allowed?: string[] }
-export function useConfigSchema(options?: Extra<SchemaField[]>) {
+export function useConfigSchema(options?: Extra<ConfigFieldDefinition[]>) {
   return useQuery({
     queryKey: queryKeys.configSchema,
     queryFn: async () => unwrap(await apiService.getConfigSchema()).fields,

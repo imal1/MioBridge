@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { CircleAlert, CircleCheck, CirclePlay } from 'lucide-react'
 import { toast } from 'sonner'
-import { apiService } from '@/lib/api'
 import { streamServerEvents } from '@/lib/sse'
 import {
   queryKeys, useArtifacts, useClusterStatus, useRetrySubscriptionJob, useStartSubscriptionJob,
@@ -109,9 +108,8 @@ export default function SubscriptionPage() {
 
   async function forcePublish() {
     try {
-      const response = await apiService.startSubscriptionJob({ force: true })
+      const response = await startJob.mutateAsync({ force: true })
       if (!response.success) throw new Error(message(response.error, '强制发布失败'))
-      await jobsQuery.refetch()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '强制发布失败')
     }
@@ -205,7 +203,8 @@ export default function SubscriptionPage() {
             </div>
             <RecordTable label="任务历史" className="min-w-0 @max-lg:block" headings={['生成记录', '步骤', '状态', '操作']} headerClassName="@max-lg:sr-only" bodyClassName="@max-lg:block"
             records={jobs} rowKey={job => job.id} rowClassName="@max-lg:grid @max-lg:grid-cols-[minmax(0,1fr)_auto]"
-            empty={jobsQuery.isPending ? '正在加载任务历史…' : jobsQuery.isError ? <OperationNotice variant="destructive">{message(jobsQuery.error, '任务历史加载失败')} <OperationAction size="sm" variant="outline" onClick={() => void jobsQuery.refetch()}>重试</OperationAction></OperationNotice> : '尚无订阅生成记录。'}>
+            error={jobsQuery.isError && <OperationNotice variant="destructive">{message(jobsQuery.error, '任务历史加载失败')} <OperationAction size="sm" variant="outline" onClick={() => void jobsQuery.refetch()}>重试</OperationAction></OperationNotice>}
+            empty={jobsQuery.isPending ? '正在加载任务历史…' : '尚无订阅生成记录。'}>
             {job => {
                   const tone = jobTone(job)
                   return (<>

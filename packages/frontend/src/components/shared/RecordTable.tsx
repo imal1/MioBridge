@@ -7,6 +7,7 @@ interface RecordTableProps<T> {
   headings: string[]
   records: readonly T[]
   rowKey: (record: T) => Key
+  error?: ReactNode
   empty: ReactNode
   children: (record: T) => ReactNode
   className?: string
@@ -15,7 +16,7 @@ interface RecordTableProps<T> {
   rowClassName?: string
 }
 
-export function RecordTable<T>({ label, headings, records, rowKey, empty, children,
+export function RecordTable<T>({ label, headings, records, rowKey, error, empty, children,
   className, headerClassName, bodyClassName, rowClassName }: RecordTableProps<T>) {
   return <Table aria-label={label} className={cn('[&_td]:p-2 [&_td]:align-middle', className)}>
     <TableHeader className={headerClassName}>
@@ -26,7 +27,7 @@ export function RecordTable<T>({ label, headings, records, rowKey, empty, childr
     </TableHeader>
     <TableBody className={bodyClassName}>
       {records.map(record => <TableRow key={rowKey(record)} className={rowClassName}>{children(record)}</TableRow>)}
-      {!records.length && <TableRow><TableCell colSpan={headings.length} className="text-center text-muted-foreground">{empty}</TableCell></TableRow>}
+      {(error || !records.length) && <TableRow><TableCell colSpan={headings.length} className="text-center text-muted-foreground">{error || empty}</TableCell></TableRow>}
     </TableBody>
   </Table>
 }

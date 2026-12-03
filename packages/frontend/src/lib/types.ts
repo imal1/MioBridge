@@ -314,3 +314,12 @@ export interface DeployTarget {
   };
   kernels: NodeKernelConfig[];
 }
+
+export interface ConfigFieldDefinition {
+  path: string
+  type: 'string' | 'number' | 'boolean' | 'string[]' | 'number[]'
+  restartRequired: boolean
+  minimum?: number
+  maximum?: number
+  allowed?: string[]
+}

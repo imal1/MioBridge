@@ -1,3 +1,4 @@
+import { apiService } from '@/lib/api'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { Link, useLocation } from 'react-router-dom'
 import { Activity, ChevronLeft, Moon, Sun } from 'lucide-react'
@@ -26,7 +27,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <ActionLink variant="link" size="sm" to="/help">帮助与首次使用引导</ActionLink>
         <OperationAction variant="ghost" size="sm" onClick={async () => {
           try {
-            const response = await fetch('/api/auth/logout', { method: 'POST' })
+            const response = await apiService.logout()
             if (!response.ok) throw new Error()
             window.location.reload()
           } catch { toast.error('退出登录失败，请重试') }

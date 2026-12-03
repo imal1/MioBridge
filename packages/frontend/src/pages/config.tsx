@@ -3,7 +3,8 @@ import { OperationNotice } from '@/components/shared/OperationNotice'
 import { ConfirmOperation } from '@/components/shared/OperationDialog'
 import { DetailPanel } from '@/components/shared/DetailPanel'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
-import { ConfigField, type FieldDefinition } from '@/components/shared/ConfigField'
+import type { ConfigFieldDefinition } from '@/lib/types'
+import { ConfigField } from '@/components/shared/ConfigField'
 import { errorMessage as displayError } from '@/lib/errorMessage'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CircleAlert, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react'
@@ -20,7 +21,7 @@ interface ConfigPageProps {
 }
 
 
-const FALLBACK_SCHEMA: FieldDefinition[] = [{ path: 'protocols.sing_box_configs', type: 'string[]', restartRequired: false }]
+const FALLBACK_SCHEMA: ConfigFieldDefinition[] = [{ path: 'protocols.sing_box_configs', type: 'string[]', restartRequired: false }]
 const GROUPS = [
   { key: 'app', label: '应用' }, { key: 'network', label: '网络' }, { key: 'protocols', label: '协议' },
   { key: 'binaries', label: '二进制' }, { key: 'directories', label: '目录' }, { key: 'subscription', label: '订阅' },
@@ -44,11 +45,11 @@ function setAt(source: Record<string, unknown>, path: string, value: unknown) {
   }
   target[parts.at(-1)!] = value
 }
-function inputValue(value: unknown, type: FieldDefinition['type']): string {
+function inputValue(value: unknown, type: ConfigFieldDefinition['type']): string {
   if (type.endsWith('[]')) return Array.isArray(value) ? value.join(', ') : ''
   return value === undefined || value === null ? '' : String(value)
 }
-function parseInput(value: string, field: FieldDefinition): unknown {
+function parseInput(value: string, field: ConfigFieldDefinition): unknown {
   if (field.type === 'number') return value.trim() ? Number(value) : null
   if (field.type === 'number[]') return value.trim() ? value.split(',').map(i => i.trim() && Number.isFinite(Number(i)) ? Number(i) : null) : []
   if (field.type === 'string[]') return value.split(',').map(i => i.trim()).filter(Boolean)
@@ -60,7 +61,7 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
   const initialDocument = useMemo<Record<string, unknown>>(() => initialConfigs === undefined ? {} : {
     app: frontendConfig?.app || {}, protocols: { sing_box_configs: initialConfigs },
   }, [frontendConfig, initialConfigs])
-  const [schema, setSchema] = useState<FieldDefinition[]>(initialConfigs === undefined ? [] : FALLBACK_SCHEMA)
+  const [schema, setSchema] = useState<ConfigFieldDefinition[]>(initialConfigs === undefined ? [] : FALLBACK_SCHEMA)
   const [effective, setEffective] = useState<Record<string, unknown>>(initialDocument)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [configPath, setConfigPath] = useState('')
@@ -77,14 +78,14 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
   const patchConfig = usePatchConfigValues()
   const restoreConfigMutation = useRestoreConfig()
 
-  const applyLoaded = useCallback((fields: FieldDefinition[], config: Record<string, unknown>, path: string) => {
+  const applyLoaded = useCallback((fields: ConfigFieldDefinition[], config: Record<string, unknown>, path: string) => {
     setSchema(fields); setEffective(config); setConfigPath(path)
     setDraft(Object.fromEntries(fields.map(f => [f.path, inputValue(valueAt(config, f.path), f.type)])))
   }, [])
 
   useEffect(() => {
     if (!live || !schemaQuery.data || !effectiveQuery.data) return
-    applyLoaded(schemaQuery.data as FieldDefinition[], effectiveQuery.data.config, effectiveQuery.data.path)
+    applyLoaded(schemaQuery.data, effectiveQuery.data.config, effectiveQuery.data.path)
   }, [live, schemaQuery.data, effectiveQuery.data, applyLoaded])
 
   useEffect(() => {

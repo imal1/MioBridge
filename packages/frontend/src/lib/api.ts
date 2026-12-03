@@ -1,6 +1,6 @@
 import ky, { HTTPError } from 'ky';
 import { KERNEL_TYPES, type ArtifactState, type ComponentDeployStatus, type ComponentState, type DeployComponent, type DeployOperation, type KernelDetection, type KernelType, type MetricsSnapshot, type MetricsSummary, type NodeConfig, type NodeKernelConfig, type NodeProxyConfig, type SshAuthMethod, type SubscriptionJob, type SubscriptionPolicy, type SubscriptionPreflight } from '@/lib/types';
-import type { SubscriptionSource } from '@/lib/types';
+import type { ConfigFieldDefinition, SubscriptionSource } from '@/lib/types';
 import type { FrontendConfig } from '@/lib/configApi';
 
 export type DetectKernelsPayload =
@@ -190,6 +190,23 @@ export class ApiError extends Error {
 }
 
 class ApiService {
+  // Session endpoints return bare HTTP statuses, including expected login and rate-limit responses.
+  authSession() {
+    return apiClient.get('api/auth/session', { cache: 'no-store', throwHttpErrors: false })
+  }
+
+  login(username: FormDataEntryValue | null, password: FormDataEntryValue | null) {
+    return apiClient.post('api/auth/login', { json: { username, password }, throwHttpErrors: false })
+  }
+
+  logout() {
+    return apiClient.post('api/auth/logout', { throwHttpErrors: false })
+  }
+
+  protectSubscription() {
+    return apiClient.post('api/auth/subscription', { throwHttpErrors: false })
+  }
+
   // 处理 API 错误
   private async handleError(error: unknown): Promise<never> {
     if (error instanceof HTTPError) {
@@ -611,7 +628,7 @@ class ApiService {
     catch (error) { return this.handleError(error); }
   }
 
-  async getConfigSchema(): Promise<ApiResponse<{ fields: Array<{ path: string; type: string; restartRequired: boolean; minimum?: number; maximum?: number; allowed?: string[] }> }>> {
+  async getConfigSchema(): Promise<ApiResponse<{ fields: ConfigFieldDefinition[] }>> {
     try { return await apiClient.get('api/config/schema').json(); }
     catch (error) { return this.handleError(error); }
   }

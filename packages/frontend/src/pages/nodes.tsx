@@ -374,7 +374,8 @@ export default function NodesPage() {
       </div>
         <RecordTable className="min-w-[420px]" label="服务器列表" headings={['服务器', 'Agent', '内核', '延迟']}
             records={nodes} rowKey={node => node.nodeId} rowClassName="border-t"
-            empty={clusterQuery.isPending ? '正在加载服务器…' : clusterQuery.isError ? <OperationNotice variant="destructive">服务器加载失败 <OperationAction size="sm" variant="outline" onClick={() => void clusterQuery.refetch()}>重试</OperationAction></OperationNotice> : '没有匹配的服务器。'}>
+            error={clusterQuery.isError && <OperationNotice variant="destructive">服务器加载失败 <OperationAction size="sm" variant="outline" onClick={() => void clusterQuery.refetch()}>重试</OperationAction></OperationNotice>}
+            empty={clusterQuery.isPending ? '正在加载服务器…' : '没有匹配的服务器。'}>
             {node => (<>
               <td>
                 <ActionLink variant="link" className="h-auto p-0" to={`/nodes/${encodeURIComponent(node.nodeId)}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`}>{node.name}</ActionLink>
@@ -491,7 +492,8 @@ export default function NodesPage() {
         </div>
         <RecordTable label="部署任务" className="min-w-[480px]" headings={['任务步骤', '状态', '操作']}
             records={taskList} rowKey={task => task.taskId} rowClassName="border-t"
-            empty={deploymentsQuery.isPending ? '正在加载部署任务…' : deploymentsQuery.isError ? <OperationNotice variant="destructive">部署任务加载失败 <OperationAction size="sm" variant="outline" onClick={() => void deploymentsQuery.refetch()}>重试</OperationAction></OperationNotice> : '暂无部署任务。任务创建后会持久化并在刷新后恢复。'}>
+            error={deploymentsQuery.isError && <OperationNotice variant="destructive">部署任务加载失败 <OperationAction size="sm" variant="outline" onClick={() => void deploymentsQuery.refetch()}>重试</OperationAction></OperationNotice>}
+            empty={deploymentsQuery.isPending ? '正在加载部署任务…' : '暂无部署任务。任务创建后会持久化并在刷新后恢复。'}>
             {task => {
               const node = allNodes.find(n => n.nodeId === task.nodeId)
               const tone = task.status === 'success' ? 'success' : task.status === 'error' ? 'danger' : task.status === 'cancelled' ? 'muted' : 'warning'

@@ -1,3 +1,5 @@
+import { apiService } from '@/lib/api'
+import { ConfirmOperation } from '@/components/shared/OperationDialog'
 import { DetailPanel } from '@/components/shared/DetailPanel'
 import { TextField } from '@/components/shared/EditorFields'
 import { OperationAction } from '@/components/shared/OperationAction'
@@ -24,7 +26,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const check = useCallback(async () => {
     const request = ++sessionRequest.current;
     try {
-      const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await apiService.authSession();
       if (request !== sessionRequest.current) return;
       if (response.status === 401) {
         setMessage('');
@@ -32,7 +34,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         return;
       }
       if (!response.ok) throw new Error();
-      const data = await response.json();
+      const data = await response.json<{ subscriptionRequired?: boolean; expiresAt?: number }>();
       if (request !== sessionRequest.current) return;
       setProtectedSubscription(data.subscriptionRequired !== false);
       setExpiresAt(data.expiresAt);
@@ -62,10 +64,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setMessage('');
     setSubmitting(true);
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: form.get('username'), password: form.get('password') }),
-      });
+      const response = await apiService.login(form.get('username'), form.get('password'));
       if (response.status === 401) setMessage('账号或密码错误，请重试。');
       else if (response.status === 429) setMessage('尝试次数过多，请在一分钟后重试。');
       else if (!response.ok) setMessage(unavailable);
@@ -89,10 +88,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </DetailPanel>
     </main>
   );
-  return <>{!protectedSubscription && <aside role="status" className="border p-3 lg:ml-[212px]" style={{ background: 'var(--warning-bg)' }}>订阅未加令牌。开启后请为客户端复制新地址。<OperationAction variant="link" onClick={async () => {
-    if (!window.confirm('开启后旧订阅地址将失效。确认开启并更新客户端地址？')) return;
-    const response = await fetch('/api/auth/subscription', { method: 'POST' });
-    if (response.status === 401) expire();
-    else if (response.ok) { await check(); window.location.assign('/subscription'); }
-  }}>开启订阅令牌</OperationAction></aside>}{children}</>;
+  async function enableProtection() {
+    try {
+      const response = await apiService.protectSubscription();
+      if (response.status === 401) return expire();
+      if (!response.ok) throw new Error();
+      await check();
+      window.location.assign('/subscription');
+    } catch { setMessage('开启订阅令牌失败，请重试。'); }
+  }
+
+  return <>
+    {!protectedSubscription && <aside role="status" className="border p-3 lg:ml-[212px]" style={{ background: 'var(--warning-bg)' }}>
+      订阅未加令牌。开启后请为客户端复制新地址。
+      <ConfirmOperation trigger={<OperationAction variant="link">开启订阅令牌</OperationAction>}
+        heading="开启订阅令牌？" description="开启后旧订阅地址将失效，请为客户端复制新地址。"
+        confirmLabel="确认开启" onConfirm={enableProtection} />
+      {message && <p role="alert">{message}</p>}
+    </aside>}
+    {children}
+  </>;
 }

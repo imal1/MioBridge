@@ -23,6 +23,7 @@ import PageHeader from '@/components/shared/PageHeader'
 interface DashboardProps {
   initialCluster?: ClusterStatus | null
   initialStatus?: ApiStatus | null
+  staticPreview?: boolean
   initialError?: string | null
 }
 
@@ -60,12 +61,12 @@ function StatCell({ label, value, sub, color }: { label: string; value: string |
 
 const RANGES = ['24h', '7d', '30d'] as const
 
-export default function Dashboard({ initialCluster = null, initialStatus = null, initialError = null }: DashboardProps) {
+export default function Dashboard({ staticPreview = false, initialCluster = null, initialStatus = null, initialError = null }: DashboardProps) {
   const backendReachable = useBackendReachable()
   const { open: openConvertModal } = useConvertModal()
   const [metricRange, setMetricRange] = useState<(typeof RANGES)[number]>('24h')
 
-  const live = initialStatus === null && initialCluster === null
+  const live = !staticPreview && initialStatus === null && initialCluster === null
   const statusQuery = useStatus({ enabled: live, ...(initialStatus ? { initialData: initialStatus } : {}) })
   const clusterQuery = useClusterStatus({ enabled: live, ...(initialCluster ? { initialData: initialCluster } : {}) })
   const metricsQuery = useMetrics(metricRange, { enabled: live })
@@ -149,7 +150,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
       <PageHeader
         title="总览"
         description={`订阅生成、节点与订阅文件的当前状态。最近生成 ${formatDate(status?.clashLastUpdated)}。`}
-        actions={(
+        actions={!staticPreview && (
           <>
             <ActionLink size="sm" variant="default" to="/nodes"><Plus size="1em" />添加服务器</ActionLink>
             <ActionLink size="sm" variant="outline" to="/subscription"><RefreshCw size="1em" />生成订阅</ActionLink>
@@ -157,7 +158,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
         )}
       />
 
-      {backendReachable === false ? (
+      {staticPreview || backendReachable === false ? (
         <OperationNotice variant="destructive" className="mb-3">
           <CircleAlert className="mt-0.5 size-5 shrink-0" />
           <div>
@@ -185,13 +186,14 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>输出订阅文件</h2>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted-foreground)' }}>Clash 配置的状态与分发入口</p>
             </div>
-            <OperationAction size="sm" variant="outline" onClick={validate} disabled={checking}>
+            <OperationAction size="sm" variant="outline" onClick={validate} disabled={checking || staticPreview}>
               {checking ? '验证中…' : '验证 Clash 配置'}
             </OperationAction>
           </div>
           {session.isError && <OperationNotice variant="destructive">{session.error.message} <OperationAction size="sm" variant="link" onClick={() => void session.refetch()}>重试读取地址</OperationAction></OperationNotice>}
           <RecordTable label="输出订阅文件" className="min-w-0 @max-xl:block" headings={['订阅文件', '状态', '大小', '更新时间', '操作']} headerClassName="@max-xl:sr-only" bodyClassName="@max-xl:block"
             records={artifacts} rowKey={item => item.name} rowClassName="@max-xl:grid @max-xl:grid-cols-2"
+            error={artifactsQuery.isError && <OperationNotice variant="destructive">订阅文件状态加载失败 <OperationAction size="sm" variant="outline" onClick={() => void artifactsQuery.refetch()}>重试</OperationAction></OperationNotice>}
             empty="订阅文件状态尚未加载。">
             {item => {
                 const tone = freshnessTone(item)
@@ -216,11 +218,11 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
                   </>)
             }}
           </RecordTable>
-          <div className="flex items-center gap-2 px-[18px] py-2.5" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
+          {!staticPreview && <div className="flex items-center gap-2 px-[18px] py-2.5" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
             <ArrowLeftRight size="1em" />需要临时转换外部订阅？
             <OperationAction variant="link" className="px-0" onClick={openConvertModal}>打开临时转换器</OperationAction>
             （不会覆盖正式文件）
-          </div>
+          </div>}
         </div>
 
         {/* 就绪检查 + 运行指标 */}
@@ -237,7 +239,7 @@ export default function Dashboard({ initialCluster = null, initialStatus = null,
                     <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600 }}>{r.label}</p>
                     <p style={{ margin: 0, fontSize: 11.5, color: 'var(--muted-foreground)' }}>{r.desc}</p>
                   </div>
-                  {!r.ok && <ActionLink size="sm" variant="outline" to={r.label === '文件写入' ? '/subscription' : r.label === 'mihomo 转换' ? '/help' : '/nodes'}>处理</ActionLink>}
+                  {!staticPreview && !r.ok && <ActionLink size="sm" variant="outline" to={r.label === '文件写入' ? '/subscription' : r.label === 'mihomo 转换' ? '/help' : '/nodes'}>处理</ActionLink>}
                 </div>
               ))}
             </div>

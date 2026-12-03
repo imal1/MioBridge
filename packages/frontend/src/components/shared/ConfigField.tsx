@@ -5,17 +5,10 @@ import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 
-export interface FieldDefinition {
-  path: string
-  type: 'string' | 'number' | 'boolean' | 'string[]' | 'number[]'
-  restartRequired: boolean
-  minimum?: number
-  maximum?: number
-  allowed?: string[]
-}
+import type { ConfigFieldDefinition } from '@/lib/types'
 
 export function ConfigField({ field, value, effectiveValue, changed, issue, onChange }: {
-  field: FieldDefinition; value: string; effectiveValue: unknown; changed: boolean
+  field: ConfigFieldDefinition; value: string; effectiveValue: unknown; changed: boolean
   issue?: { message: string }; onChange: (value: string) => void
 }) {
   const id = 'config-' + field.path
