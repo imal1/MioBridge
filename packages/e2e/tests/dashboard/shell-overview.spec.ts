@@ -4,6 +4,8 @@ const pages = [
   ['/', '订阅'],
   ['/subscription', '订阅'],
   ['/manage', '管理'],
+  ['/sources', '外部订阅源'],
+  ['/help', '开始使用 MioBridge'],
   ['/manage/jobs', '订阅生成'],
   ['/manage/policy', '定时策略'],
   ['/manage/status', '总览'],
@@ -26,7 +28,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
   for (const [path, heading] of pages) {
     test(`直接访问 ${path} 可加载对应页面`, async ({ page }) => {
       await page.goto(path);
-      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+      await expect(page.getByRole('heading', { level: path === '/help' ? 2 : 1, name: heading })).toBeVisible();
       await expect(page.locator('#main-content')).toBeVisible();
     });
   }

@@ -1,7 +1,7 @@
+import { ActionLink } from '@/components/shared/OperationAction'
 import { Link } from 'react-router-dom'
 import { ChevronRight, Clock, FileCode, History, ListTree, Network, Server, Settings, Terminal } from 'lucide-react'
 import { AgentVersions } from '@/components/AgentVersions'
-import { Button } from '@/components/ui/button'
 
 const destinations = [
   { to: '/nodes', name: '服务器', icon: Server, detail: '查看在线状态、诊断与部署' },
@@ -27,7 +27,7 @@ export default function ManagePage() {
     <AgentVersions />
     <details className="mb-card p-4"><summary className="cursor-pointer font-semibold">高级</summary>
       <div className="mt-3 flex flex-col items-start gap-1">{advanced.map(({ to, name, icon: Icon }) =>
-        <Button asChild variant="ghost" key={to}><Link to={to}><Icon aria-hidden="true" />{name}<ChevronRight aria-hidden="true" /></Link></Button>)}
+        <ActionLink variant="ghost" key={to} to={to}><Icon aria-hidden="true" />{name}<ChevronRight aria-hidden="true" /></ActionLink>)}
       </div>
     </details>
   </div>

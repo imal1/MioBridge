@@ -1,16 +1,12 @@
+import { SectionTabs } from '@/components/shared/SectionTabs'
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { ConfirmOperation } from '@/components/shared/OperationDialog'
+import { DetailPanel } from '@/components/shared/DetailPanel'
+import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
+import { ConfigField, type FieldDefinition } from '@/components/shared/ConfigField'
 import { errorMessage as displayError } from '@/lib/errorMessage'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CircleAlert, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select } from '@/components/ui/select'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from 'sonner'
 import { apiService } from '@/lib/api'
 import { useConfigSchema, useEffectiveConfig, usePatchConfigValues, useRestoreConfig } from '@/lib/queries'
@@ -23,14 +19,6 @@ interface ConfigPageProps {
   initialError?: string | null
 }
 
-interface FieldDefinition {
-  path: string
-  type: 'string' | 'number' | 'boolean' | 'string[]' | 'number[]'
-  restartRequired: boolean
-  minimum?: number
-  maximum?: number
-  allowed?: string[]
-}
 
 const FALLBACK_SCHEMA: FieldDefinition[] = [{ path: 'protocols.sing_box_configs', type: 'string[]', restartRequired: false }]
 const GROUPS = [
@@ -181,109 +169,48 @@ export default function ConfigPage({ initialConfigs, frontendConfig, initialErro
         description={<>Schema 驱动的草稿、差异与单次原子保存。配置路径 <code className="break-all">{configPath || '~/.config/miobridge/config.yaml'}</code></>}
         actions={(
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={validate} disabled={validating || loading}>
+            <OperationAction size="sm" variant="outline" onClick={validate} disabled={validating || loading}>
               {validating && <LoaderCircle aria-hidden="true" className="animate-spin" />}校验草稿
-            </Button>
-            <Button size="sm" variant="outline" asChild><a href="/api/config/export" download>导出脱敏配置</a></Button>
-            <Dialog>
-              <DialogTrigger asChild><Button size="sm" variant="outline" disabled={restoreConfigMutation.isPending}>恢复 last-good</Button></DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>恢复到上一次成功配置？</DialogTitle>
-                  <DialogDescription>当前配置会保留为 pre-restore 备份。</DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <DialogClose asChild><Button variant="outline">取消</Button></DialogClose>
-                  <DialogClose asChild><Button variant="destructive" onClick={restore}>确认恢复</Button></DialogClose>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+            </OperationAction>
+            <ActionLink size="sm" variant="outline" href="/api/config/export" download>导出脱敏配置</ActionLink>
+            <ConfirmOperation trigger={<OperationAction size="sm" variant="outline" disabled={restoreConfigMutation.isPending}>恢复 last-good</OperationAction>} heading="恢复到上一次成功配置？" description="当前配置会保留为 pre-restore 备份。"
+              confirmLabel="确认恢复" onConfirm={restore} />
           </div>
         )}
       />
 
       {effectiveQuery.data?.template && <p className="mb-3 text-sm text-muted-foreground">当前模板：{effectiveQuery.data.template}。可创建 template.user.yaml 自定义规则，升级时会保留。</p>}
       {(error ?? loadError) && (
-        <Alert variant="destructive" className="mb-3">
-          <AlertTitle className="flex items-center gap-2"><CircleAlert aria-hidden="true" size={16} />配置操作失败</AlertTitle>
-          <AlertDescription>{error ?? loadError}</AlertDescription>
-        </Alert>
+        <OperationNotice variant="destructive" className="mb-3" heading={<><CircleAlert aria-hidden="true" size={16} />配置操作失败</>}>{error ?? loadError}</OperationNotice>
       )}
       {message && (
-        <Alert role="status" variant="success" className="mb-3">
-          <AlertTitle className="flex items-center gap-2"><CircleCheck aria-hidden="true" size={16} />配置结果</AlertTitle>
-          <AlertDescription>{message}</AlertDescription>
-        </Alert>
+        <OperationNotice role="status" variant="success" className="mb-3" heading={<><CircleCheck aria-hidden="true" size={16} />配置结果</>}>{message}</OperationNotice>
       )}
       {restartPending && (
-        <Alert role="status" className="mb-3">
-          <AlertTitle className="flex items-center gap-2"><TriangleAlert aria-hidden="true" size={16} />存在待重启字段</AlertTitle>
-          <AlertDescription>文件已安全保存，但相关进程需重启后才会读取新路径或端口。</AlertDescription>
-        </Alert>
+        <OperationNotice role="status" className="mb-3" heading={<><TriangleAlert aria-hidden="true" size={16} />存在待重启字段</>}>文件已安全保存，但相关进程需重启后才会读取新路径或端口。</OperationNotice>
       )}
       {groupsWithFields.length ? (
-        <Tabs value={activeTab} onValueChange={setTab}>
-          <TabsList aria-label="配置分组">
-            {groupsWithFields.map(group => <TabsTrigger key={group.key} value={group.key}>{group.label}</TabsTrigger>)}
-          </TabsList>
-          {groupsWithFields.map(group => (
-            <TabsContent key={group.key} value={group.key} className="grid gap-3 sm:grid-cols-2">
-              {schema.filter(field => field.path.startsWith(group.key + '.')).map(field => {
+        <SectionTabs label="配置分组" sections={groupsWithFields} value={activeTab} onValueChange={setTab} panelClassName="grid gap-3 sm:grid-cols-2">
+            {group => schema.filter(field => field.path.startsWith(group.key + '.')).map(field => {
                 const value = draft[field.path] ?? ''
                 const changed = changes.some(change => change.path === field.path)
                 const issue = issues.find(item => item.path === field.path)
-                const id = 'config-' + field.path
-                const description = id + '-description'
-                const inputProps = { id, 'aria-describedby': description, 'aria-invalid': Boolean(issue) }
-                return (
-                  <Card key={field.path} role="group">
-                    <CardContent className="space-y-2 p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <Label htmlFor={id} className="break-all font-mono">{field.path}</Label>
-                        <Badge variant={changed ? 'default' : 'secondary'} className="shrink-0">
-                          {changed ? '已修改' : field.restartRequired ? '需重启' : '可热应用'}
-                        </Badge>
-                      </div>
-                      {field.type === 'boolean' ? (
-                        <div className="flex items-center gap-2">
-                          <Checkbox {...inputProps} aria-label={field.path} checked={value === 'true'} onCheckedChange={checked => updateField(field.path, String(checked === true))} />
-                          <Label htmlFor={id}>启用</Label>
-                        </div>
-                      ) : field.allowed ? (
-                        <Select {...inputProps} value={value} onChange={event => updateField(field.path, event.target.value)}>
-                          {field.allowed.map(option => <option key={option} value={option}>{option}</option>)}
-                        </Select>
-                      ) : (
-                        <Input {...inputProps} type={field.type === 'number' ? 'number' : 'text'}
-                          min={field.minimum} max={field.maximum} value={value}
-                          placeholder={field.type.endsWith('[]') ? '用逗号分隔多个值' : '未设置'}
-                          onChange={event => updateField(field.path, event.target.value)} className="font-mono" />
-                      )}
-                      <div id={description} className="break-all text-xs text-muted-foreground">
-                        {issue && <p className="text-destructive">{issue.message}</p>}
-                        <p>生效：{JSON.stringify(valueAt(effective, field.path)) ?? '未设置'}</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
+                return <ConfigField key={field.path} field={field} value={value} changed={changed} issue={issue}
+                  effectiveValue={valueAt(effective, field.path)} onChange={next => updateField(field.path, next)} />
               })}
-            </TabsContent>
-          ))}
-        </Tabs>
+        </SectionTabs>
       ) : !loadError && (
-        <Card><CardContent role="status" className="p-5 text-center text-sm text-muted-foreground">{loading ? '正在加载配置…' : '该分组暂无可编辑字段。'}</CardContent></Card>
+        <DetailPanel contentRole="status" contentClassName="p-5 text-center text-sm text-muted-foreground">{loading ? '正在加载配置…' : '该分组暂无可编辑字段。'}</DetailPanel>
       )}
 
       {dirty && (
-        <Card className="mt-4">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <DetailPanel className="mt-4" contentClassName="flex flex-wrap items-center justify-between gap-3 p-4">
             <p className="min-w-0 break-words text-sm"><strong>{changes.length} 个待保存差异</strong><span className="text-muted-foreground"> — {diffSummary}</span></p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={discard}>放弃草稿</Button>
-              <Button size="sm" onClick={save} disabled={saving}>原子保存全部差异</Button>
+              <OperationAction size="sm" variant="outline" onClick={discard}>放弃草稿</OperationAction>
+              <OperationAction size="sm" onClick={save} disabled={saving}>原子保存全部差异</OperationAction>
             </div>
-          </CardContent>
-        </Card>
+          </DetailPanel>
       )}
     </>
   )

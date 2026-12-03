@@ -1,19 +1,11 @@
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { StatusPill } from '@/components/shared/Compact'
+import { EditorActions, OperationDialog } from '@/components/shared/OperationDialog'
+import { CheckOption } from '@/components/shared/EditorFields'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useState } from 'react';
 import type { KernelDetection } from '@/lib/types';
 import { KERNEL_TYPES, type KernelType, type NodeKernelConfig } from '@/lib/types';
-import { badgeVariants } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 
 const KERNEL_LABELS: Record<KernelType, string> = {
   'sing-box': 'Sing-Box',
@@ -69,31 +61,25 @@ export function KernelDetectionDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !submitting) onCancel(); }}>
-      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>选择监听内核</DialogTitle>
-          <DialogDescription>选择至少一个内核。缺失的内核会在部署时安装。</DialogDescription>
-        </DialogHeader>
-        {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+    <OperationDialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !submitting) onCancel(); }} className="max-h-[90dvh] max-w-2xl overflow-y-auto"
+        heading="选择监听内核" description="选择至少一个内核。缺失的内核会在部署时安装。">
+        {error ? <OperationNotice variant="destructive">{error}</OperationNotice> : null}
         <div className="grid gap-3">
           {KERNEL_TYPES.map(type => {
             const detection = detectionsByType.get(type);
             const installed = detection?.installed ?? false;
             return (
-              <Label key={type} htmlFor={`kernel-${type}`} className="flex cursor-pointer items-start gap-4 rounded-2xl border bg-card p-4 leading-normal">
-                <Checkbox
+              <CheckOption key={type}
                   id={`kernel-${type}`}
                   className="mt-1"
                   checked={selected.has(type)}
                   disabled={selectionLocked || submitting}
                   onCheckedChange={checked => setChecked(type, checked === true)}
-                  aria-label={`${KERNEL_LABELS[type]} ${installed ? '加入监听' : '安装并监听'}`}
-                />
+                  label={`${KERNEL_LABELS[type]} ${installed ? '加入监听' : '安装并监听'}`}>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">{KERNEL_LABELS[type]}</span>
-                    <span className={badgeVariants({ variant: installed ? 'secondary' : 'outline' })}>{installed ? '已安装' : '未安装'}</span>
+                    <StatusPill tone={installed ? "success" : "muted"}>{installed ? "已安装" : "未安装"}</StatusPill>
                   </span>
                   <span className="mt-2 block text-sm text-muted-foreground">
                     {detection?.version || detection?.error || '未检测到版本'}
@@ -107,15 +93,13 @@ export function KernelDetectionDialog({
                     {installed ? '加入监听' : '安装并监听'}
                   </span>
                 </span>
-              </Label>
+              </CheckOption>
             );
           })}
         </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>取消</Button>
-          <Button type="button" disabled={selected.size === 0 || submitting} onClick={confirm}>{confirmLabel}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <EditorActions onCancel={onCancel} cancelDisabled={submitting}>
+          <OperationAction type="button" disabled={selected.size === 0 || submitting} onClick={confirm}>{confirmLabel}</OperationAction>
+        </EditorActions>
+      </OperationDialog>
   );
 }

@@ -1,5 +1,5 @@
-import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deployAndWait } from '@/lib/serverSetup';
@@ -25,18 +25,18 @@ export default function WelcomeGuide({ visible = true, reopen = false }: { visib
   return <section className="mb-card my-4 space-y-3 p-4" aria-label="首次使用引导"><h2>开始使用 MioBridge</h2>
     <p>MioBridge 汇总已有协议内核的代理链接，生成客户端可以导入的订阅文件。</p>
     <ol className="list-decimal space-y-3 pl-5">
-      <li>检查本机：<Button variant="outline" size="sm" disabled={busy} onClick={() => void install('mihomo')}>准备 mihomo</Button> <Button variant="outline" size="sm" disabled={busy} onClick={() => void install('agent')}>准备本机 Agent</Button></li>
-      <li>准备协议内核：已有 sing-box、Xray 或 V2Ray（233boy 脚本）可直接纳管；没有时可 <Button variant="outline" size="sm" disabled={busy} onClick={() => void install('sing-box')}>安装 sing-box</Button>，也可跳过本机。</li>
+      <li>检查本机：<OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('mihomo')}>准备 mihomo</OperationAction> <OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('agent')}>准备本机 Agent</OperationAction></li>
+      <li>准备协议内核：已有 sing-box、Xray 或 V2Ray（233boy 脚本）可直接纳管；没有时可 <OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('sing-box')}>安装 sing-box</OperationAction>，也可跳过本机。</li>
       <li><Link to="/nodes">添加子服务器（可选）</Link>：填写 SSH 连接，确认指纹后自动安装 Agent 并识别协议内核。</li>
-      <li><Button size="sm" disabled={busy} onClick={async () => {
+      <li><OperationAction size="sm" disabled={busy} onClick={async () => {
         setBusy(true); setError('');
         try { const result = await apiService.startSubscriptionJob(); if (!result.success) throw new Error(errorMessage(result.error)); setProgress('订阅生成已启动，请在订阅页面查看结果'); }
         catch (error) { setError(errorMessage(error)); } finally { setBusy(false); }
-      }}>生成订阅</Button> <Link to="/subscription">查看生成结果</Link></li>
+      }}>生成订阅</OperationAction> <Link to="/subscription">查看生成结果</Link></li>
       <li>复制订阅地址或扫描二维码，在客户端导入。</li>
     </ol>
-    {progress && <p role="status">{progress}</p>}{error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+    {progress && <p role="status">{progress}</p>}{error && <OperationNotice variant="destructive">{error}</OperationNotice>}
     <SubscriptionLinks />
-    <Button variant="outline" size="sm" disabled={busy} onClick={() => { localStorage.setItem('miobridge.welcome.v1', 'done'); setDismissed(true); }}>完成引导</Button>
+    <OperationAction variant="outline" size="sm" disabled={busy} onClick={() => { localStorage.setItem('miobridge.welcome.v1', 'done'); setDismissed(true); }}>完成引导</OperationAction>
   </section>;
 }

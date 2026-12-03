@@ -1,13 +1,12 @@
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { EditorActions, OperationDialog } from '@/components/shared/OperationDialog'
+import { TextField } from '@/components/shared/EditorFields'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiService, type NodeDiagnosticsReport } from '@/lib/api'
 import { queryKeys } from '@/lib/queries/keys'
 import { Terminal, TerminalContent, TerminalCopyButton, TerminalHeader, TerminalTitle } from '@/components/ai-elements/terminal'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 const statusLabel = { pass: '通过', warning: '警告', fail: '失败' }
 const statusClass = { pass: 'text-[var(--success)]', warning: 'text-[var(--warning)]', fail: 'text-destructive' }
@@ -59,13 +58,13 @@ export function NodeMaintenancePanel({ nodeId, runtimeUser, serviceMode }: {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => run('diagnose')}>{busy === 'diagnose' ? '体检中…' : '开始体检'}</Button>
-        <Button size="sm" variant="outline" disabled={busy !== null || !report || report.healthy} onClick={() => run('repair')}>{busy === 'repair' ? '修复与验收中…' : '一键修复'}</Button>
-        {mode !== 'system' ? <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setMigrationOpen(true)}>迁移至系统级服务</Button> : null}
+        <OperationAction size="sm" variant="outline" disabled={busy !== null} onClick={() => run('diagnose')}>{busy === 'diagnose' ? '体检中…' : '开始体检'}</OperationAction>
+        <OperationAction size="sm" variant="outline" disabled={busy !== null || !report || report.healthy} onClick={() => run('repair')}>{busy === 'repair' ? '修复与验收中…' : '一键修复'}</OperationAction>
+        {mode !== 'system' ? <OperationAction size="sm" variant="outline" disabled={busy !== null} onClick={() => setMigrationOpen(true)}>迁移至系统级服务</OperationAction> : null}
       </div>
-      {busy && busy !== 'diagnose' ? <Alert role="status"><AlertDescription>正在维护服务；完成后将断开 SSH，等待稳定并独立验证健康状态及版本。</AlertDescription></Alert> : null}
-      {error && !migrationOpen ? <Alert variant="destructive"><AlertDescription className="break-words">{error}</AlertDescription></Alert> : null}
-      {message ? <Alert role="status" variant="success"><AlertDescription>{message}</AlertDescription></Alert> : null}
+      {busy && busy !== 'diagnose' ? <OperationNotice role="status">正在维护服务；完成后将断开 SSH，等待稳定并独立验证健康状态及版本。</OperationNotice> : null}
+      {error && !migrationOpen ? <OperationNotice variant="destructive">{error}</OperationNotice> : null}
+      {message ? <OperationNotice role="status" variant="success">{message}</OperationNotice> : null}
       {report && <Terminal output={output} autoScroll={false} className="bg-card text-card-foreground">
         <TerminalHeader className="border-border">
           <TerminalTitle className="text-muted-foreground">体检结果</TerminalTitle>
@@ -81,24 +80,17 @@ export function NodeMaintenancePanel({ nodeId, runtimeUser, serviceMode }: {
           </ul>
         </TerminalContent>
       </Terminal>}
-      <Dialog open={migrationOpen} onOpenChange={open => { if (!busy) setMigrationOpen(open) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>迁移至系统级服务</DialogTitle>
-            <DialogDescription>系统级 Agent 随服务器启动，不依赖 Linger。需要 root 或免密 sudo 权限；先验证新服务，再切换端口，失败会恢复原服务。</DialogDescription>
-          </DialogHeader>
+      <OperationDialog open={migrationOpen} onOpenChange={open => { if (!busy) setMigrationOpen(open) }}
+        heading="迁移至系统级服务" description="系统级 Agent 随服务器启动，不依赖 Linger。需要 root 或免密 sudo 权限；先验证新服务，再切换端口，失败会恢复原服务。">
           <div className="grid gap-2 py-3">
-            <Label htmlFor={`agent-runtime-user-${nodeId}`}>非特权运行用户</Label>
-            <Input id={`agent-runtime-user-${nodeId}`} value={user} disabled={busy !== null} onChange={event => setUser(event.target.value)} placeholder="服务器上已存在的非 root 用户" />
+            <TextField label="非特权运行用户" id={`agent-runtime-user-${nodeId}`} value={user} disabled={busy !== null} onChange={event => setUser(event.target.value)} placeholder="服务器上已存在的非 root 用户" />
             <p className="text-xs text-muted-foreground">运行用户与 SSH 登录用户可以不同。现有节点仅在点击开始迁移后变更。</p>
-            {error ? <Alert variant="destructive"><AlertDescription className="break-words">{error}</AlertDescription></Alert> : null}
+            {error ? <OperationNotice variant="destructive">{error}</OperationNotice> : null}
           </div>
-          <DialogFooter>
-            <Button variant="outline" disabled={busy !== null} onClick={() => setMigrationOpen(false)}>取消</Button>
-            <Button disabled={busy !== null || !validUser} onClick={() => run('migrate')}>{busy === 'migrate' ? '迁移与验收中…' : '开始迁移'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          <EditorActions onCancel={() => setMigrationOpen(false)} cancelDisabled={busy !== null}>
+          <OperationAction disabled={busy !== null || !validUser} onClick={() => run('migrate')}>{busy === 'migrate' ? '迁移与验收中…' : '开始迁移'}</OperationAction>
+        </EditorActions>
+        </OperationDialog>
     </section>
   )
 }

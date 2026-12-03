@@ -1,8 +1,8 @@
+import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CircleCheck, CircleAlert, RefreshCw, Rss } from 'lucide-react'
 import { SubscriptionLinks } from '@/components/SubscriptionLinks'
-import { Button } from '@/components/ui/button'
 import { useConvertModal } from '@/context/AppContext'
 import { subscriptionErrorMessage } from '@/lib/errorMessage'
 import { useArtifacts, useStartSubscriptionJob, useSubscriptionJobs } from '@/lib/queries'
@@ -54,9 +54,9 @@ export default function SubscriptionHome() {
   return <div className="max-w-3xl space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-bold">订阅</h1>
-      <Button size="sm" disabled={updateDisabled} onClick={update}>
+      <OperationAction size="sm" disabled={updateDisabled} onClick={update}>
         <RefreshCw aria-hidden="true" />{updating ? '更新中…' : '更新订阅'}
-      </Button>
+      </OperationAction>
     </div>
     {submissionError && <p role="alert" className="text-sm text-destructive">提交更新失败：{submissionError}</p>}
     <section className="mb-card space-y-5 p-5 sm:p-7">
@@ -64,13 +64,13 @@ export default function SubscriptionHome() {
         <h2 className="flex items-center gap-2 text-xl font-semibold"><Icon aria-hidden="true" className="size-5 text-primary" />{title}</h2>
         <p className="text-sm text-muted-foreground">最近成功更新 · {lastSuccess ? <time dateTime={lastSuccess}>{new Date(lastSuccess).toLocaleString('zh-CN')}</time> : '暂无记录'}</p>
         {failed && <p>上次更新失败{usable && '，旧订阅仍可用'}。<Link className="underline" to={`/logs?source=subscription&task=${encodeURIComponent(latest.id)}`}>查看原因</Link></p>}
-        {jobs.isError && <p role="alert">无法读取最近任务。<Button variant="link" size="sm" onClick={() => void jobs.refetch()}>重试</Button></p>}
-        {artifacts.isError && <Button variant="link" size="sm" onClick={() => void artifacts.refetch()}>重试检查</Button>}
+        {jobs.isError && <p role="alert">无法读取最近任务。<OperationAction variant="link" size="sm" onClick={() => void jobs.refetch()}>重试</OperationAction></p>}
+        {artifacts.isError && <OperationAction variant="link" size="sm" onClick={() => void artifacts.refetch()}>重试检查</OperationAction>}
         {empty && <p>请先<Link className="underline" to="/sources">添加外部订阅源</Link>或<Link className="underline" to="/nodes?intent=add">添加服务器</Link>，已有来源可直接生成。</p>}
         {artifact?.validationError && <p role="alert">{artifact.validationError}</p>}
       </div>
       <SubscriptionLinks available={usable} updatedAt={artifact?.updatedAt} />
     </section>
-    <div className="flex flex-wrap gap-2"><Button asChild variant="outline" size="sm"><Link to="/manage/jobs">任务历史</Link></Button><Button variant="outline" size="sm" onClick={open}>临时转换</Button></div>
+    <div className="flex flex-wrap gap-2"><ActionLink variant="outline" size="sm" to="/manage/jobs">任务历史</ActionLink><OperationAction variant="outline" size="sm" onClick={open}>临时转换</OperationAction></div>
   </div>
 }

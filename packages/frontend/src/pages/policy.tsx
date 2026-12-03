@@ -1,9 +1,6 @@
-import { Alert } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
-import { Checkbox } from '@/components/ui/checkbox'
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { TextField, ChoiceField, CheckField } from '@/components/shared/EditorFields'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useSubscriptionPolicy, useUpdateSubscriptionPolicy } from '@/lib/queries'
@@ -39,13 +36,13 @@ export default function PolicyPage() {
 
   return <div className="max-w-2xl space-y-4">
     <h1 className="text-2xl font-bold">定时策略</h1>
-    {error && <Alert variant="destructive">{error}</Alert>}
-    {policyQuery.isError && <Alert variant="destructive">{message(policyQuery.error, '无法读取策略')}</Alert>}
+    {error && <OperationNotice variant="destructive">{error}</OperationNotice>}
+    {policyQuery.isError && <OperationNotice variant="destructive">{message(policyQuery.error, '无法读取策略')}</OperationNotice>}
           {/* 定时生成策略 */}
           <div className="mb-card" style={{ padding: '14px 18px' }}>
             <div className="mb-2.5 flex items-center justify-between">
               <h2 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>定时生成策略</h2>
-              <Checkbox
+              <CheckField hideLabel label="启用定时生成"
                 onCheckedChange={async () => {
                   if (!policy) return
                   try {
@@ -54,11 +51,11 @@ export default function PolicyPage() {
                     setPolicy(current => current ? { ...current, enabled: !policy.enabled } : current)
                   } catch (error) { toast.error(error instanceof Error ? error.message : '策略保存失败') }
                 }} disabled={!policy || updatePolicy.isPending}
-                checked={Boolean(policy?.enabled)} aria-label="启用定时生成"
+                checked={Boolean(policy?.enabled)}
               />
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <Label className="block">执行频率<Select disabled={!policy} aria-label="执行频率" value={['0 */6 * * *', '0 4 * * *', '0 4 * * 1'].includes(policy?.cron ?? '') ? policy?.cron : 'custom'} onChange={event => { if (event.target.value !== 'custom') setPolicy(value => value ? { ...value, cron: event.target.value } : value) }}><option value="0 */6 * * *">每 6 小时</option><option value="0 4 * * *">每天 04:00</option><option value="0 4 * * 1">每周一 04:00</option><option value="custom">高级 Cron</option></Select></Label>
+              <div className="block"><ChoiceField disabled={!policy} label="执行频率" value={['0 */6 * * *', '0 4 * * *', '0 4 * * 1'].includes(policy?.cron ?? '') ? policy?.cron : 'custom'} onChange={event => { if (event.target.value !== 'custom') setPolicy(value => value ? { ...value, cron: event.target.value } : value) }}><option value="0 */6 * * *">每 6 小时</option><option value="0 4 * * *">每天 04:00</option><option value="0 4 * * 1">每周一 04:00</option><option value="custom">高级 Cron</option></ChoiceField></div>
               <PolicyField label="Cron" value={policy?.cron ?? ''} disabled={!policy} onChange={v => setPolicy(p => p ? { ...p, cron: v } : p)} />
               <PolicyField label="新鲜度目标（小时）" value={freshnessText} disabled={!policy} onChange={setFreshnessText} />
               <PolicyField label="节点突降阈值（%）" value={dropText} disabled={!policy} onChange={setDropText} />
@@ -66,7 +63,7 @@ export default function PolicyPage() {
             </div>
             <p style={{ margin: '10px 0 0', fontSize: 11, color: 'var(--muted-foreground)' }}>备份保留 {policy?.backupRetention ?? 30} 份</p>
             <p>下次执行：{policyQuery.data?.nextRun ? new Date(policyQuery.data.nextRun).toLocaleString('zh-CN', { timeZone: policyQuery.data.timezone }) : '未启用'}（{policy?.timezone ?? '系统时区'}）</p>
-            <Button size="sm" className="mt-2" onClick={savePolicy} disabled={!policy || updatePolicy.isPending}>保存策略</Button>
+            <OperationAction size="sm" className="mt-2" onClick={savePolicy} disabled={!policy || updatePolicy.isPending}>保存策略</OperationAction>
           </div>
   </div>
 }
@@ -76,8 +73,7 @@ export default function PolicyPage() {
 function PolicyField({ label, value, disabled, onChange }: { label: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
   return (
     <div>
-      <Label htmlFor={label} style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: 'var(--muted-foreground)', marginBottom: 4 }}>{label}</Label>
-      <Input
+      <TextField label={label}
         id={label} disabled={disabled}
         value={value} onChange={e => onChange(e.target.value)}
         className="signal-mono"

@@ -562,9 +562,12 @@ class ApiService {
     catch (error) { return this.handleError(error); }
   }
 
-  async startSubscriptionJob(): Promise<ApiResponse<{ jobId: string }>> {
+  async startSubscriptionJob(options?: { force: true }): Promise<ApiResponse<{ jobId: string }>> {
     try {
-      return await apiClient.post('api/subscription-jobs', { headers: { 'Idempotency-Key': createIdempotencyKey() } }).json<ApiResponse<{ jobId: string }>>();
+      return await apiClient.post('api/subscription-jobs', {
+        headers: { 'Idempotency-Key': createIdempotencyKey() },
+        json: options,
+      }).json<ApiResponse<{ jobId: string }>>();
     } catch (error) { return this.handleError(error); }
   }
 

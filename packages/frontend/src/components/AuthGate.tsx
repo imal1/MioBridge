@@ -1,9 +1,8 @@
+import { DetailPanel } from '@/components/shared/DetailPanel'
+import { TextField } from '@/components/shared/EditorFields'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity } from 'lucide-react';
-import { Button } from './ui/button';
-import { Card, CardContent, CardHeader } from './ui/card';
-import { Input } from './ui/input';
-import { Label } from './ui/label';
 
 const unavailable = '无法连接控制台，请检查网络或稍后重试。';
 
@@ -77,28 +76,23 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (state !== 'ready') return (
     <main className="grid min-h-svh place-items-center bg-background px-5 py-8 text-foreground">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="gap-4 px-7 pt-8">
-          <Activity aria-hidden="true" className="size-9 text-primary" />
-          <h1 className="text-2xl font-semibold tracking-tight">登录 MioBridge</h1>
-        </CardHeader>
-        <CardContent className="px-7 pb-8">
+      <DetailPanel className="w-full max-w-sm" header={<><Activity aria-hidden="true" className="size-9 text-primary" />
+          <h1 className="text-2xl font-semibold tracking-tight">登录 MioBridge</h1></>} contentClassName="px-7 pb-8">
           {state === 'loading' && <p role="status">正在连接控制台…</p>}
-          {state === 'error' && <><p role="alert">{message}</p><Button className="mt-4" onClick={() => { setState('loading'); void check(); }}>重试</Button></>}
+          {state === 'error' && <><p role="alert">{message}</p><OperationAction className="mt-4" onClick={() => { setState('loading'); void check(); }}>重试</OperationAction></>}
           {state === 'login' && <form onSubmit={login} aria-busy={submitting} className="space-y-5">
-            <div className="space-y-2"><Label htmlFor="login-username">账号</Label><Input id="login-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required /></div>
-            <div className="space-y-2"><Label htmlFor="login-password">密码</Label><Input id="login-password" name="password" type="password" autoComplete="current-password" required /></div>
+            <div className="space-y-2"><TextField label="账号" id="login-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required /></div>
+            <div className="space-y-2"><TextField label="密码" id="login-password" name="password" type="password" autoComplete="current-password" required /></div>
             {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
-            <Button className="w-full" type="submit" disabled={submitting}>{submitting ? '正在登录…' : '登录'}</Button>
+            <OperationAction className="w-full" type="submit" pending={submitting}>{submitting ? '正在登录…' : '登录'}</OperationAction>
           </form>}
-        </CardContent>
-      </Card>
+        </DetailPanel>
     </main>
   );
-  return <>{!protectedSubscription && <aside role="status" className="border p-3 lg:ml-[212px]" style={{ background: 'var(--warning-bg)' }}>订阅未加令牌。开启后请为客户端复制新地址。<Button variant="link" onClick={async () => {
+  return <>{!protectedSubscription && <aside role="status" className="border p-3 lg:ml-[212px]" style={{ background: 'var(--warning-bg)' }}>订阅未加令牌。开启后请为客户端复制新地址。<OperationAction variant="link" onClick={async () => {
     if (!window.confirm('开启后旧订阅地址将失效。确认开启并更新客户端地址？')) return;
     const response = await fetch('/api/auth/subscription', { method: 'POST' });
     if (response.status === 401) expire();
     else if (response.ok) { await check(); window.location.assign('/subscription'); }
-  }}>开启订阅令牌</Button></aside>}{children}</>;
+  }}>开启订阅令牌</OperationAction></aside>}{children}</>;
 }

@@ -132,3 +132,17 @@ test('从管理找到心跳中断的服务器并查看失败的体检项', async
   await expect(check).toContainText('公开健康接口不可达');
   await expect(page.getByRole('list', { name: '体检结果' })).toContainText('服务未运行');
 });
+
+test('外部源编辑弹窗支持键盘进入、取消并将焦点还给触发按钮', async ({ page }) => {
+  await page.goto('/sources');
+  const add = page.getByRole('button', { name: '添加外部源' });
+  await add.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '添加外部源' });
+  await expect(dialog.getByLabel('来源名称')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByLabel('上游订阅地址')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+});

@@ -1,18 +1,10 @@
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
+import { SourceTextEditor } from '@/components/shared/SourceTextEditor'
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { EditorActions, OperationDialog } from '@/components/shared/OperationDialog'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { apiService } from "@/lib/api";
 import { Terminal, TerminalContent, TerminalHeader, TerminalTitle, TerminalCopyButton, TerminalClearButton } from '@/components/ai-elements/terminal';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Label } from '@/components/ui/label';
-import { ArrowLeftRight, Eraser, LoaderCircle } from 'lucide-react';
+import { ArrowLeftRight, LoaderCircle } from 'lucide-react';
 import { useCallback, useState } from "react";
 
 interface ConvertModalProps {
@@ -62,45 +54,11 @@ const ConvertModal = ({ isOpen, onClose }: ConvertModalProps) => {
   }, [onClose]);
 
   return (
-    <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="max-w-6xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2.5 text-lg" style={{ fontFamily: "var(--font-display)" }}>
-            订阅内容转换
-          </DialogTitle>
-          <DialogDescription>
-            输入节点链接，转换为 Clash YAML 配置
-          </DialogDescription>
-        </DialogHeader>
+    <OperationDialog open={isOpen} onOpenChange={handleClose} className="max-w-6xl"
+        heading="订阅内容转换" description="输入节点链接，转换为 Clash YAML 配置">
 
         <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-          {/* Input */}
-          <div className="flex flex-col min-h-0">
-            <div className="flex items-center justify-between mb-2.5">
-              <Label htmlFor="convert-source">原始订阅文本</Label>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleClearInput}
-                disabled={!inputText}
-                className="gap-1.5 rounded-lg text-xs h-8"
-              >
-                <Eraser className="w-3.5 h-3.5" />
-                清空
-              </Button>
-            </div>
-            <Textarea
-              id="convert-source"
-              className="flex-1 min-h-40 lg:min-h-80 font-mono text-sm resize-none rounded-xl"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder="粘贴包含节点链接的原始文本，支持 vmess://, ss://, trojan:// 等协议..."
-            />
-            <p className="text-[11px] text-[var(--muted-foreground)] mt-1.5">
-              支持 vmess:// · ss:// · trojan:// · vless:// · hysteria2:// · tuic://
-            </p>
-          </div>
-
+          <SourceTextEditor value={inputText} onChange={setInputText} onClear={handleClearInput} />
           {/* Output */}
           <div className="flex flex-col min-h-0">
             <Terminal output={outputYaml} onClear={handleClearOutput} autoScroll={false}>
@@ -121,16 +79,13 @@ const ConvertModal = ({ isOpen, onClose }: ConvertModalProps) => {
 
         {/* Error */}
         {error && (
-          <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>
+          <OperationNotice variant="destructive">{error}</OperationNotice>
         )}
 
-        <DialogFooter className="mt-4">
-          <Button variant="outline" onClick={handleClose} className="rounded-lg text-sm h-9">
-            关闭
-          </Button>
-          <Button
+        <EditorActions onCancel={handleClose} cancelLabel="关闭" className="mt-4">
+          <OperationAction
             onClick={handleConvert}
-            disabled={loading || !inputText.trim()}
+            pending={loading} disabled={!inputText.trim()}
             className="gap-2 rounded-lg text-sm h-9"
           >
             {loading ? (
@@ -139,10 +94,9 @@ const ConvertModal = ({ isOpen, onClose }: ConvertModalProps) => {
               <ArrowLeftRight className="w-4 h-4" />
             )}
             {loading ? "转换中..." : "转换"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          </OperationAction>
+        </EditorActions>
+      </OperationDialog>
   );
 };
 

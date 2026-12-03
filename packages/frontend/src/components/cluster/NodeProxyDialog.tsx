@@ -1,14 +1,11 @@
+import { OperationNotice } from '@/components/shared/OperationNotice'
+import { EditorActions, OperationDialog } from '@/components/shared/OperationDialog'
+import { TextField } from '@/components/shared/EditorFields'
+import { OperationAction } from '@/components/shared/OperationAction'
 import { useState } from 'react';
 import {
   NODE_PROXY_PROTOCOLS, type NodeCertVerify, type NodeProxyConfig, type NodeProxyProtocol,
 } from '@/lib/types';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 
 const PROTOCOL_LABELS: Record<NodeProxyProtocol, string> = {
   vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', hysteria2: 'Hysteria2', tuic: 'TUIC', ss: 'Shadowsocks',
@@ -61,29 +58,21 @@ export function NodeProxyDialog({ open, nodeName, host, proxy, submitting = fals
   };
 
   return (
-    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !submitting) onCancel(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>订阅出口设置</DialogTitle>
-          <DialogDescription>
-            {nodeName} 在订阅里如何被客户端连接。只影响生成的订阅产物{host ? `，不会改动 Agent 管理地址 ${host}` : ''}；留空的字段沿用内核上报值，下一次订阅更新时生效。
-          </DialogDescription>
-        </DialogHeader>
-        {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+    <OperationDialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !submitting) onCancel(); }} className="max-h-[90dvh] overflow-y-auto"
+        heading="订阅出口设置" description={<>{nodeName} 在订阅里如何被客户端连接。只影响生成的订阅产物{host ? `，不会改动 Agent 管理地址 ${host}` : ''}；留空的字段沿用内核上报值，下一次订阅更新时生效。</>}>
+        {error ? <OperationNotice variant="destructive">{error}</OperationNotice> : null}
         <div className="grid gap-4 py-2">
           <div className="grid gap-2">
-            <Label htmlFor="proxy-server">连接域名</Label>
-            <Input id="proxy-server" value={server} placeholder="例如 node.example.com；留空沿用内核导出的地址" onChange={event => setServer(event.target.value)} />
+            <TextField label="连接域名" id="proxy-server" value={server} placeholder="例如 node.example.com；留空沿用内核导出的地址" onChange={event => setServer(event.target.value)} />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="proxy-sni">TLS SNI</Label>
-            <Input id="proxy-sni" value={sni} placeholder="留空沿用内核上报值；Reality 与非 TLS 协议不受影响" onChange={event => setSni(event.target.value)} />
+            <TextField label="TLS SNI" id="proxy-sni" value={sni} placeholder="留空沿用内核上报值；Reality 与非 TLS 协议不受影响" onChange={event => setSni(event.target.value)} />
           </div>
           <div className="grid gap-2">
             <span id="proxy-verify-label" className="text-sm font-medium">证书校验</span>
             <div role="group" aria-labelledby="proxy-verify-label" className="flex flex-wrap gap-2">
               {VERIFY_OPTIONS.map(option => (
-                <Button key={option.value || 'inherit'} type="button" size="sm" variant={certVerify === option.value ? 'default' : 'outline'} aria-pressed={certVerify === option.value} onClick={() => setCertVerify(option.value)}>{option.label}</Button>
+                <OperationAction key={option.value || 'inherit'} type="button" size="sm" variant={certVerify === option.value ? 'default' : 'outline'} aria-pressed={certVerify === option.value} onClick={() => setCertVerify(option.value)}>{option.label}</OperationAction>
               ))}
             </div>
             <p className="text-xs text-muted-foreground">{VERIFY_OPTIONS.find(option => option.value === certVerify)?.hint}</p>
@@ -92,7 +81,7 @@ export function NodeProxyDialog({ open, nodeName, host, proxy, submitting = fals
             <span id="proxy-protocols-label" className="text-sm font-medium">生效协议</span>
             <div role="group" aria-labelledby="proxy-protocols-label" className="flex flex-wrap gap-2">
               {NODE_PROXY_PROTOCOLS.map(protocol => (
-                <Button key={protocol} type="button" size="sm" variant={protocols.has(protocol) ? 'default' : 'outline'} aria-pressed={protocols.has(protocol)} onClick={() => toggleProtocol(protocol)}>{PROTOCOL_LABELS[protocol]}</Button>
+                <OperationAction key={protocol} type="button" size="sm" variant={protocols.has(protocol) ? 'default' : 'outline'} aria-pressed={protocols.has(protocol)} onClick={() => toggleProtocol(protocol)}>{PROTOCOL_LABELS[protocol]}</OperationAction>
               ))}
             </div>
             <p className="text-xs text-muted-foreground">
@@ -100,16 +89,13 @@ export function NodeProxyDialog({ open, nodeName, host, proxy, submitting = fals
             </p>
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="proxy-display-name">订阅显示名称</Label>
-            <Input id="proxy-display-name" value={displayName} maxLength={64} placeholder="留空使用「地域标签 + 内核节点名」" onChange={event => setDisplayName(event.target.value)} />
+            <TextField label="订阅显示名称" id="proxy-display-name" value={displayName} maxLength={64} placeholder="留空使用「地域标签 + 内核节点名」" onChange={event => setDisplayName(event.target.value)} />
             <p className="text-xs text-muted-foreground">设置后节点导出为「显示名称 + 协议」（如 {displayName.trim() || 'HT'} Trojan），策略组引用随之更新。</p>
           </div>
         </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>取消</Button>
-          <Button type="button" disabled={submitting} onClick={save}>保存出口设置</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <EditorActions onCancel={onCancel} cancelDisabled={submitting}>
+          <OperationAction type="button" disabled={submitting} onClick={save}>保存出口设置</OperationAction>
+        </EditorActions>
+      </OperationDialog>
   );
 }
