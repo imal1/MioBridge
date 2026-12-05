@@ -110,6 +110,8 @@ replace_cli() {
   mv -f "$live_cli.next" "$live_cli"
 }
 for operation in start upgrade legacy-agent-failure; do
+  # Each scenario deliberately restarts the same unit twice within its rate-limit window.
+  run_as_user systemctl --user reset-failed miobridge-dashboard.service
   replace_cli "$PREVIOUS_CLI"
   run_as_user systemctl --user restart miobridge-dashboard.service
   wait_for 20 curl -fsS "$base_url/health" >/dev/null
