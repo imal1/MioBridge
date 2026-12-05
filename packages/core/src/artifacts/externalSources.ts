@@ -3,18 +3,22 @@ import { MihomoAdapter, type ClashProxy } from '../kernels/mihomoAdapter.js';
 import type { StateStore } from '../state/stateStore.js';
 import { fetchExternalSubscription, SubscriptionReadError, validateExternalUrl } from './externalFetch.js';
 import { parseExternalSubscription } from './externalParser.js';
-import { identifyLines, legacyConnectionKey, lineCandidates, reconcileLines, type ExternalLine, type ExternalLineProbe, type LineHealth, type StoredLine } from './externalLines.js';
+import { identifyLines, legacyConnectionKey, lineCandidates, reconcileLines, type ExternalLine, type ExternalLineProbe, type LineHealth, type StoredLine, type UntestedReason } from './externalLines.js';
 import type { CollectedProxySource } from './sources.js';
 
+export type ExternalRefreshProgress = { phase: 'fetching' | 'parsing' | 'saving' }
+  | { phase: 'probing'; completed: number; total: number };
+
 export interface ExternalSource {
-  kind?: 'url' | 'paste'; catalogUpdatedAt?: string;
+  kind?: 'url' | 'paste'; catalogUpdatedAt?: string; catalogRefreshFailedAt?: string;
+  refreshProgress?: ExternalRefreshProgress;
   id: string; name: string; enabled: boolean; maskedUrl: string;
   status: 'pending' | 'disabled' | 'success' | 'cached' | 'failed';
   lastAttemptAt: string | null; lastSuccessAt: string | null;
   nodeCount: number; usedCache: boolean; error: string | null;
   skippedCount: number; skipReasons: { reason: string; count: number }[];
 }
-interface StoredSource extends ExternalSource {
+interface StoredSource extends Omit<ExternalSource, 'refreshProgress'> {
   url: string; deleted?: true; content?: string; lines?: StoredLine[]; removedIds?: string[]; refreshToken?: string;
   legacyPublishedIds?: Record<string, string>; acceptedAt?: string | null; revision: string; legacyRevision?: string; acceptedUrls: string[]; acceptedClashProxies?: ClashProxy[] }
 export interface ExternalRead { id: string; revision: string; attemptedAt: string; usedCache?: boolean; freshUrls?: string[]; freshClashProxies?: ClashProxy[] }
@@ -27,6 +31,7 @@ function summary(source: StoredSource): ExternalSource {
     nodeCount: source.nodeCount, usedCache: source.usedCache, error: source.error,
     skippedCount: source.skippedCount, skipReasons: source.skipReasons,
     ...(source.catalogUpdatedAt && { catalogUpdatedAt: source.catalogUpdatedAt }),
+    ...(source.catalogRefreshFailedAt && { catalogRefreshFailedAt: source.catalogRefreshFailedAt }),
   };
 }
 function emptyState(enabled: boolean) {
@@ -69,6 +74,8 @@ function sourceConfig(input: Record<string, unknown>, previous?: StoredSource) {
 
 export class ExternalSourceService {
   onLinesRemoved?: (ids: readonly string[]) => Promise<void>;
+  // Only an active explicit refresh owns progress. The persisted token selects the winning request.
+  private readonly progress = new Map<string, ExternalRefreshProgress>();
 
   constructor(private readonly state: StateStore, private readonly fetchContent = fetchExternalSubscription,
     private readonly now = () => new Date(), private readonly probe?: ExternalLineProbe) {}
@@ -94,7 +101,12 @@ export class ExternalSourceService {
       return result;
     });
   }
-  async list() { return (await this.read()).map(summary); }
+  async list(): Promise<ExternalSource[]> {
+    return (await this.read()).map(source => {
+      const progress = source.refreshToken && this.progress.get(source.refreshToken);
+      return { ...summary(source), ...(progress && { refreshProgress: { ...progress } }) };
+    });
+  }
   create(input: Record<string, unknown>) {
     const config = sourceConfig(input);
     return this.mutate(sources => {
@@ -119,6 +131,7 @@ export class ExternalSourceService {
         Object.assign(source, emptyState(config.enabled), { acceptedAt: null });
         delete source.refreshToken;
         if (urlChanged || editedPaste) {
+          delete source.catalogRefreshFailedAt;
           const previous = source.lines ?? [];
           const next = editedPaste && config.kind === 'paste' ? reconcileLines(pastedLinks(config.content).urls, [], previous) : [];
           this.replaceLines(source, next);
@@ -197,8 +210,9 @@ export class ExternalSourceService {
   }
 
   private summaryLines(source: StoredSource): ExternalLine[] {
-    return (source.lines ?? []).map(({ id, proxy, checkedAt, health }) => ({
+    return (source.lines ?? []).map(({ id, proxy, checkedAt, health, untestedReason }) => ({
       id, name: proxy.name, protocol: proxy.type, checkedAt, health, sourceId: source.id, sourceName: source.name,
+      ...(health === 'untested' && untestedReason && { untestedReason }),
     }));
   }
 
@@ -234,8 +248,10 @@ export class ExternalSourceService {
       refreshedSourceIds: active.filter(source => source.catalogUpdatedAt).map(source => source.id) };
   }
 
-  private async loadContent(source: StoredSource) {
-    return parseExternalSubscription(source.kind === 'paste' ? source.content! : await this.fetchContent(source.url));
+  private async loadContent(source: StoredSource, onParse?: () => void) {
+    const content = source.kind === 'paste' ? source.content! : await this.fetchContent(source.url);
+    onParse?.();
+    return parseExternalSubscription(content);
   }
 
   async refresh(id: string) {
@@ -249,51 +265,68 @@ export class ExternalSourceService {
       return source;
     });
     if (!source) return null;
+    try {
+      return await this.refreshCatalog(source, token, started);
+    } finally { this.progress.delete(token); }
+  }
+
+  private async refreshCatalog(source: StoredSource, token: string, started: string) {
+    const { id } = source;
+    this.progress.set(token, { phase: source.kind === 'paste' ? 'parsing' : 'fetching' });
     let lines: StoredLine[] | undefined;
     let error: string | null = null;
     let skipReasons: ExternalSource['skipReasons'] = [];
     try {
-      const parsed = await this.loadContent(source);
+      const parsed = await this.loadContent(source, () => this.progress.set(token, { phase: 'parsing' }));
       skipReasons = parsed.skipReasons;
       if (skipReasons.length) {
-        throw new SubscriptionReadError(`上游解析未完成，已保留线路目录：${skipReasons.map(item => item.reason).join('、')}`);
+        throw new SubscriptionReadError(`上游解析未完成：${skipReasons.map(item => item.reason).join('、')}`);
       }
       if (!parsed.empty && !parsed.urls.length && !parsed.clashProxies.length) {
         throw new SubscriptionReadError('订阅中没有代理节点');
       }
       lines = reconcileLines(parsed.urls, parsed.clashProxies, source.lines ?? []);
       if (this.probe && lines.length) {
-        const results = await this.probe(lines).catch(() => new Map<string, LineHealth>());
+        const probing = { phase: 'probing' as const, completed: 0, total: lines.length };
+        this.progress.set(token, probing);
+        const finished = new Map<string, UntestedReason | undefined>();
+        const results = await this.probe(lines, (id, reason) => {
+          finished.set(id, reason);
+          probing.completed = finished.size;
+        }).catch(() => new Map<string, LineHealth>());
         const checkedAt = this.now().toISOString();
         for (const line of lines) {
           line.health = results.get(line.id) ?? 'untested';
           line.checkedAt = line.health === 'untested' ? null : checkedAt;
+          if (line.health === 'untested') line.untestedReason = finished.get(line.id) ?? 'probe-unavailable';
+          else delete line.untestedReason;
         }
       }
     } catch (cause) {
       error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败';
     }
+    this.progress.set(token, { phase: 'saving' });
     const commit = (published: CollectedProxySource[] = []) => this.mutate(sources => {
       const current = sources.find(item => item.id === id && !item.deleted);
       if (!current || current.revision !== source.revision || current.refreshToken !== token) throw new Error('来源在刷新期间已变更，请重新刷新');
       delete current.refreshToken;
-      current.lastAttemptAt = started;
-      current.error = error;
-      current.skipReasons = skipReasons;
-      current.skippedCount = skipReasons.reduce((count, reason) => count + reason.count, 0);
-      current.usedCache = false;
-      current.status = error ? 'failed' : 'success';
+      const attempt = { lastAttemptAt: started, error, skipReasons,
+        skippedCount: skipReasons.reduce((count, reason) => count + reason.count, 0), usedCache: false,
+        status: error ? 'failed' as const : 'success' as const, nodeCount: lines?.length ?? current.nodeCount };
+      if (error) current.catalogRefreshFailedAt = started;
       if (lines) {
         // Invalidate preflight snapshots that still carry the previous credentials or deleted lines.
         if (current.lines === undefined) this.adoptLegacyPublication(current, published, lines);
         current.revision = randomUUID();
         if (current.acceptedAt === undefined) current.acceptedAt = current.lastSuccessAt;
         current.catalogUpdatedAt = started;
-        current.lastSuccessAt = started;
+        delete current.catalogRefreshFailedAt;
+        if (!current.lastSuccessAt || current.lastSuccessAt < started) current.lastSuccessAt = started;
         this.replaceLines(current, lines);
-        current.nodeCount = lines.length;
       }
-      return { source: summary(current), lines: this.summaryLines(current) };
+      // A collection that started later still owns its cache decision and attempt summary.
+      if (!current.lastAttemptAt || current.lastAttemptAt <= started) Object.assign(current, attempt);
+      return { source: { ...summary(current), ...attempt }, lines: this.summaryLines(current) };
     });
     // The first catalog adopts the last actual publication. Use generation's lock order
     // so the artifact and its source metadata cannot be between commits while read.

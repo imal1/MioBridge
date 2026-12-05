@@ -46,9 +46,9 @@ export { NodeMaintenanceService, type NodeMaintenanceServiceOptions, type NodeMa
 export { LOCAL_NODE_ID, NodeRepository, validateNodeKernels } from './nodes/nodeRepository.js';
 export { NodeAggregationService, type RemoteSourceCollection } from './nodes/nodeAggregationService.js';
 export type { ClusterStatus, KernelRuntimeStatus, LogsResult, NodeAgentInfo, NodeConfig, NodeKernelConfig, NodeSshConfig, NodeStatus } from './nodes/types.js';
-export type { ExternalLineProbe, ExternalLine, LineHealth } from './artifacts/externalLines.js';
+export type { ExternalLineProbe, ExternalLine, LineHealth, UntestedReason } from './artifacts/externalLines.js';
 export { isPublicExternalAddress } from './artifacts/externalFetch.js';
-export { ExternalSourceService, type ExternalSource } from './artifacts/externalSources.js';
+export { ExternalSourceService, type ExternalSource, type ExternalRefreshProgress } from './artifacts/externalSources.js';
 export { ArtifactService, type ArtifactServiceOptions, type ClashConverter, type LocalSourceCollector, type RemoteSourceCollector, type SourceCollection, type SubscriptionPreflight, type UpdateResult } from './artifacts/artifactService.js';
 export { StatusService, type BuildMetadata, type StatusInfo, type StatusKernel, type StatusServiceOptions } from './status/statusService.js';
 export { MioBridgeCore, type MioBridgeCoreOptions } from './mioBridgeCore.js';

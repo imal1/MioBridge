@@ -5,24 +5,34 @@ import { SourceTextEditor } from '@/components/shared/SourceTextEditor'
 import { TextField } from '@/components/shared/EditorFields'
 import { OperationAction } from '@/components/shared/OperationAction'
 import { useRef, useState, type FormEvent } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
 import { QueryBoundary } from '@/components/shared/QueryBoundary'
 import { apiService, type ApiResponse } from '@/lib/api'
 import { errorMessage, subscriptionErrorMessage as safeMessage } from '@/lib/errorMessage'
 import { queryKeys, useSubscriptionSources } from '@/lib/queries'
-import { sourceStatus, type SubscriptionSource } from '@/lib/types'
+import { sourceStatus, type ExternalCatalogLine, type SubscriptionSource } from '@/lib/types'
 
 const formatTime = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 
 type Editor = { kind: 'create'; paste?: boolean } | { kind: 'edit' | 'delete'; source: SubscriptionSource }
 
 const lineHealth = { reachable: '连通', unreachable: '不连通', untested: '未检测' }
+const untestedReasons = {
+  'not-run': '这条线路尚未执行连通性检测',
+  'missing-kernel': '主控未找到 Mihomo 内核',
+  'unsupported-config': '当前探测器不支持此线路配置',
+  'restricted-address': '线路地址不符合公网探测条件',
+  'dns-timeout': '线路地址解析超时',
+  'probe-unavailable': '主控未能取得有效的检测结果',
+} satisfies Record<NonNullable<ExternalCatalogLine['untestedReason']>, string>
+const refreshKey = ['refresh-subscription-source'] as const
+const phaseText = { fetching: '正在获取上游订阅', parsing: '正在解析线路', saving: '正在保存刷新结果' }
 
 function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boolean }) {
   const client = useQueryClient()
   const [expanded, setExpanded] = useState(false)
-  const queryKey = ['subscription-source-lines', source.id] as const
+  const queryKey = ['subscription-source-lines', source.id, source.catalogUpdatedAt] as const
   const catalog = useQuery({
     queryKey, enabled: expanded,
     queryFn: async () => {
@@ -32,28 +42,38 @@ function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boole
     },
   })
   const refresh = useMutation({
+    mutationKey: refreshKey,
     mutationFn: async () => {
       const result = await apiService.refreshSubscriptionSource(source.id)
       if (!result.success || !result.data) throw new Error(safeMessage(result.error, '刷新线路失败'))
       return result.data
     },
     onSuccess: async data => {
-      client.setQueryData(queryKey, data.lines)
+      client.setQueryData(['subscription-source-lines', source.id, data.source.catalogUpdatedAt], data.lines)
       setExpanded(true)
-      await Promise.all([queryKeys.subscriptionSources, queryKeys.template].map(queryKey => client.invalidateQueries({ queryKey })))
     },
+    onSettled: () => Promise.all([queryKeys.subscriptionSources, queryKeys.template].map(queryKey => client.invalidateQueries({ queryKey }))),
   })
+  const progress = source.refreshProgress
+  const refreshing = refresh.isPending || Boolean(progress)
+  const failed = source.catalogRefreshFailedAt || source.status === 'failed' || source.status === 'cached' || refresh.isError
   return <div className="space-y-2">
     <div className="flex flex-wrap gap-2">
-      <OperationAction size="sm" variant="outline" disabled={!source.enabled || busy} pending={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw />{refresh.isPending ? '更新中…' : '更新'}</OperationAction>
+      <OperationAction size="sm" variant="outline" disabled={!source.enabled || busy} pending={refreshing} onClick={() => refresh.mutate()}><RefreshCw />{refreshing ? '更新中…' : '更新'}</OperationAction>
       <OperationAction size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起线路' : '查看线路'}</OperationAction>
     </div>
+    {refreshing && <p role="status" className="text-sm">{!progress ? '正在等待刷新结果' : progress.phase === 'probing'
+      ? `正在检测线路，已处理 ${progress.completed} / ${progress.total} 条` : phaseText[progress.phase]}</p>}
+    {failed && <p className="text-sm text-muted-foreground">{source.catalogUpdatedAt
+      ? `当前沿用上次成功的线路目录（${formatTime(source.catalogUpdatedAt)}），检测结果来自该目录。`
+      : '尚无成功保存的线路目录。'}</p>}
     {refresh.isError && <p role="alert" className="text-sm text-destructive">{safeMessage(refresh.error, '刷新线路失败')}</p>}
     {expanded && <QueryBoundary query={catalog} isEmpty={lines => !lines.length} empty={<p className="text-sm text-muted-foreground">目录内暂无线路。</p>}>
       {lines => <div className="text-sm">
         <p className="text-muted-foreground">主控线路检测{source.catalogUpdatedAt && ` · 目录更新于 ${formatTime(source.catalogUpdatedAt)}`}</p>
         <ul className="divide-y divide-border">{lines.map(line => <li key={line.id} className="break-words py-2">
           <strong>{line.name}</strong> · {line.protocol} · {line.id.slice(-8)} · {lineHealth[line.health]}
+          {line.health === 'untested' && <span className="text-muted-foreground">（{line.untestedReason ? untestedReasons[line.untestedReason] : '尚无检测结果记录'}）</span>}
           {line.checkedAt && <time className="ml-2 text-muted-foreground" dateTime={line.checkedAt}>{formatTime(line.checkedAt)}</time>}
         </li>)}</ul>
       </div>}
@@ -63,7 +83,9 @@ function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boole
 
 export default function ExternalSources() {
   const client = useQueryClient()
-  const sources = useSubscriptionSources({ staleTime: 0 })
+  const pendingRefreshes = useIsMutating({ mutationKey: refreshKey })
+  const sources = useSubscriptionSources({ staleTime: 0, refetchInterval: query =>
+    pendingRefreshes || query.state.data?.some(source => source.refreshProgress) ? 750 : 5000 })
   const [editor, setEditor] = useState<Editor | null>(null)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')

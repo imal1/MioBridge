@@ -562,7 +562,7 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     ['Deployments', 'GET', '/api/deployments/{id}/events', '订阅部署 SSE 事件'],
     ['Deployments', 'GET', '/api/deployments/{id}/logs', '读取部署任务日志'],
     ['Deployments', 'GET', '/api/deployments/agent/manual-config', '下载手动安装 Agent 配置'],
-    ['Subscriptions', 'GET', '/api/subscription-sources', '列出外部订阅来源'],
+    ['Subscriptions', 'GET', '/api/subscription-sources', '列出外部订阅来源及当前目录刷新进度'],
     ['Subscriptions', 'POST', '/api/subscription-sources', '创建外部订阅来源'],
     ['Subscriptions', 'GET', '/api/subscription-sources/{id}/lines', '查看来源上次刷新的线路目录'],
     ['Subscriptions', 'POST', '/api/subscription-sources/{id}/refresh', '刷新来源目录并检测线路连通性'],
@@ -745,12 +745,19 @@ const sourceProperties = {
   skippedCount: { type: 'integer' },
   skipReasons: { type: 'array', items: objectSchema({ reason: STRING_SCHEMA, count: { type: 'integer' } }, ['reason', 'count']) },
 };
-const SOURCE_SCHEMA = objectSchema({ ...sourceProperties, kind: SOURCE_INPUT_PROPERTIES.kind, catalogUpdatedAt: { type: 'string', format: 'date-time' } }, Object.keys(sourceProperties));
+const SOURCE_SCHEMA = objectSchema({ ...sourceProperties, kind: SOURCE_INPUT_PROPERTIES.kind,
+  catalogUpdatedAt: { type: 'string', format: 'date-time' }, catalogRefreshFailedAt: { type: 'string', format: 'date-time' },
+  refreshProgress: { description: '仅在刷新线路目录期间返回，completed 为已处理的线路数（含未检测）', oneOf: [
+    objectSchema({ phase: { enum: ['fetching', 'parsing', 'saving'] } }, ['phase']),
+    objectSchema({ phase: { const: 'probing' }, completed: { type: 'integer', minimum: 0 }, total: { type: 'integer', minimum: 1 } }, ['phase', 'completed', 'total']),
+  ] },
+}, Object.keys(sourceProperties));
 
 function sourceResponses(method: string, path: string): Record<string, unknown> {
   const source = { $ref: '#/components/schemas/Source' };
   const lines = { type: 'array', items: objectSchema({ id: STRING_SCHEMA, sourceId: STRING_SCHEMA, sourceName: STRING_SCHEMA,
     name: STRING_SCHEMA, protocol: STRING_SCHEMA, health: { enum: ['reachable', 'unreachable', 'untested'] },
+    untestedReason: { enum: ['not-run', 'missing-kernel', 'unsupported-config', 'restricted-address', 'dns-timeout', 'probe-unavailable'] },
     checkedAt: { type: ['string', 'null'], format: 'date-time' } }, ['id', 'sourceId', 'sourceName', 'name', 'protocol', 'health', 'checkedAt']) };
   const data = path.endsWith('/refresh') ? objectSchema({ source, lines }, ['source', 'lines'])
     : path.endsWith('/lines') ? objectSchema({ lines }, ['lines'])
