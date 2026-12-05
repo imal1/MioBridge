@@ -14,6 +14,7 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
   const dir = await mkdtemp(join(tmpdir(), 'mio-template-e2e-'));
   const user = join(dir, 'template.user.yaml');
   let refreshes = 0;
+  let hosts = ['one', 'two'];
   let password = 'first-test-password';
   const composition = createNodeCore({
     env: { MIOBRIDGE_CONFIG_DIR: dir },
@@ -21,7 +22,7 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
     remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
     fetchExternalSubscription: async () => {
       refreshes++;
-      return ['one', 'two'].map(host => `trojan://${password}@${host}.example.test:443#same`).join('\n');
+      return hosts.map(host => `trojan://${password}@${host}.example.test:443#same`).join('\n');
     },
     probeExternalLines: async entries => new Map(entries.map(({ id, proxy }) => [id,
       proxy.server === 'one.example.test' ? 'reachable' : 'unreachable'])),
@@ -82,18 +83,39 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
     expect(refreshes).toBe(before);
     expect((await page.request.get(origin + '/clash.yaml')).status()).toBe(404);
     password = 'rotated-test-password';
-    expect((await refresh()).ok()).toBe(true);
     await page.reload();
     await expect(page.getByText('已选 2 / 2 条线路')).toBeVisible();
+    await page.getByRole('tab', { name: '规则', exact: true }).click();
+    await page.getByLabel('匹配值').fill('next.example.test');
+    await page.getByLabel('例外规则目标').selectOption('DIRECT');
+    await page.getByRole('button', { name: '添加例外' }).click();
+    await expect(page.getByText('有未保存的修改')).toBeVisible();
+    await expect(page.getByRole('button', { name: '保存并更新订阅' })).toHaveCount(0);
+    await page.getByRole('navigation', { name: '一级导航' }).getByRole('link', { name: '订阅', exact: true }).click();
+    hosts = ['one'];
+    const writes: string[] = [];
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if ((path === '/api/template' && request.method() === 'PUT') ||
+          (path === '/api/subscription-jobs' && request.method() === 'POST')) writes.push(path);
+    });
     const posted = page.waitForResponse(r => r.url().endsWith('/api/subscription-jobs') && r.request().method() === 'POST');
-    await page.getByRole('button', { name: '保存并更新订阅' }).click();
+    await page.getByRole('banner').getByRole('button', { name: '生成订阅' }).click();
     const job = (await (await posted).json()).data.jobId;
+    expect(writes).toEqual(['/api/template', '/api/subscription-jobs']);
     await expect.poll(async () => (await (await page.request.get(api + '/subscription-jobs/' + job)).json()).data.status).toMatch(/^(succeeded|partial)$/);
     const published = parse(await (await page.request.get(origin + '/clash.yaml')).text());
-    expect(published.proxies).toHaveLength(2);
+    expect(published.proxies).toHaveLength(1);
     expect(published.proxies.every((line: { password: string }) => line.password === password)).toBe(true);
-    expect(published.rules).toEqual(saved.rules);
+    expect(published.rules).toContain('DOMAIN,next.example.test,DIRECT');
+    expect(published.rules).toEqual(parse(await readFile(user, 'utf8')).rules);
     expect(published['mixed-port']).toBe(9876);
+    const warning = /已选 2 条线路，本次匹配 1 条，缺失线路：.+/;
+    await expect(page.getByRole('list', { name: '任务提示' })).toContainText(warning);
+    await page.getByRole('link', { name: '任务历史' }).click();
+    const record = page.getByRole('row').filter({ has: page.getByRole('link', { name: '日志', exact: true }) });
+    await record.getByText(/^任务提示/).click();
+    await expect(record.getByText(warning)).toBeVisible();
     expect(await readFile(composition.paths.templateFile, 'utf8')).toBe(system);
   } finally {
     await anonymous.dispose();

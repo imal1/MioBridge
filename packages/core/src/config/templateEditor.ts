@@ -129,6 +129,33 @@ function groupNames(data: Record<string, unknown>): string[] {
   return Array.isArray(groups) ? groups.flatMap(group => record(group) && typeof group.name === 'string' ? [group.name] : []) : [];
 }
 
+function missingSelectionWarning(candidates: CollectedProxySource[], snapshot: Awaited<ReturnType<ExternalCatalog['catalogSnapshot']>>,
+  document: Record<string, unknown>, matched: CollectedProxySource[]) {
+  const { names, overrides } = metadata(document);
+  const seen = new Set(tagManaged(candidates, false).map(source => source.lineId));
+  const missing = new Map<string, string>();
+  for (const [id, name] of Object.entries(names)) {
+    if (id.startsWith('server:') && overrides[id] !== false && !seen.has(id)) missing.set(id, name);
+  }
+  // Compare against the same deduplicated catalog shown in the editor. A second
+  // feed can contain a copy which was never a separate selectable line.
+  if (snapshot.rows.some(row => !seen.has(row.id) && (overrides[row.id] ?? row.health === 'reachable'))) {
+    const managed = candidates.filter(source => source.kernel !== 'external');
+    const expected = catalog([...managed, ...snapshot.sources], snapshot.rows, groupNames(document), names, new Set(snapshot.removedIds), false);
+    for (const { line, source } of expected) {
+      if (line.kind !== 'external' || seen.has(line.id) || !(overrides[line.id] ?? line.defaultSelected)) continue;
+      const proxy = proxyOf(source);
+      const sensitive = proxy && Object.entries(proxy).some(([field, value]) =>
+        /password|uuid|token|private-key|client-key/i.test(field) && typeof value === 'string' && value && line.name.includes(value));
+      missing.set(line.id, sensitive ? '名称已隐藏' : line.name);
+    }
+  }
+  if (!missing.size) return;
+  const labels = [...missing.values()].map(name =>
+    /:\/\/|@|(?:password|token|secret|authorization|uuid|private.key)\s*[:=]|-----BEGIN|[\r\n\0]/i.test(name) ? '名称已隐藏' : name);
+  return `模板已选 ${matched.length + missing.size} 条线路，本次匹配 ${matched.length} 条，缺失线路：${labels.join('、')}`;
+}
+
 function decode(data: Record<string, unknown>, lines: TemplateLine[], packs: ReturnType<typeof buildRulePacks>): TemplateDraft {
   const { names, overrides } = metadata(data);
   // Resolve the names actually written to the file, even if two current lines have swapped their export suffixes.
@@ -257,7 +284,8 @@ export class TemplateEditor {
   async save(input: unknown) { assertDraft(input); return this.edit(input, true); }
 
   async publication(candidates: CollectedProxySource[]) {
-    const [user, { rows, removedIds, refreshedSourceIds }] = await Promise.all([this.user(), this.external.catalogSnapshot()]);
+    const [user, snapshot] = await Promise.all([this.user(), this.external.catalogSnapshot()]);
+    const { rows, removedIds, refreshedSourceIds } = snapshot;
     if (!user || !record(user.data[marker])) {
       if (!refreshedSourceIds.length && !removedIds.length) return null;
       const latest = user ?? await this.defaults();
@@ -269,6 +297,7 @@ export class TemplateEditor {
       if (merged.blockingErrors.length) throw new Error(merged.blockingErrors.join('；'));
       if (!merged.sources.length) latest.doc.set(marker, {});
       return { document: latest.doc.toString({ lineWidth: 0 }), sources: merged.sources, knownCandidates: candidates.length,
+        selectionWarning: missingSelectionWarning(candidates, snapshot, latest.data, merged.sources),
         removedIds: new Set(removedIds), legacyCatalogDefaults: true };
     }
     const system = await this.defaults();
@@ -281,7 +310,9 @@ export class TemplateEditor {
     const applied = applyDraft(draft, entries, new Set([...removedIds, ...unavailable]), user.data, packs, system.data, true);
     for (const [key, value] of Object.entries(applied.policy)) user.doc.set(key, value);
     const selected = new Set(applied.selected.map(line => line.id));
-    return { document: user.doc.toString({ lineWidth: 0 }), removedIds: new Set(removedIds), knownCandidates: entries.length, legacyCatalogDefaults: false, sources: entries.filter(entry => selected.has(entry.line.id)).map(entry => entry.source) };
+    const sources = entries.filter(entry => selected.has(entry.line.id)).map(entry => entry.source);
+    return { document: user.doc.toString({ lineWidth: 0 }), removedIds: new Set(removedIds), knownCandidates: candidates.length,
+      selectionWarning: missingSelectionWarning(candidates, snapshot, user.data, sources), legacyCatalogDefaults: false, sources };
   }
 
   async pruneRemoved(ids: readonly string[]) {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ArtifactService, createRuntimePaths, ExternalSourceService, FileStateStore, MihomoAdapter } from '../src/index.js';
+import { ArtifactService, createRuntimePaths, ExternalSourceService, FileStateStore, MihomoAdapter, StatusService, type RuntimePaths } from '../src/index.js';
 import { TemplateEditor } from '../src/config/templateEditor.js';
 
 const roots: string[] = [];
@@ -18,6 +18,20 @@ async function fixture(validate?: (source: string) => Promise<void>) {
     nodeId: 'local', location: '', kernel: 'sing-box', url: 'trojan://private-password@test.example:443#MyLine',
   }], { catalogSnapshot: async () => ({ sources: [], rows: [], removedIds: [], refreshedSourceIds: [] }) }, validate);
   return { paths, editor, user: join(root, 'template.user.yaml') };
+}
+
+function publicationFixture(paths: RuntimePaths, state: FileStateStore, external: ExternalSourceService, editor: TemplateEditor) {
+  const logger = { debug() {}, info() {}, warn() {}, error() {} };
+  const clash = new MihomoAdapter({ paths, runtimeDir: paths.dataDir, logger,
+    fs: { exists: path => access(path).then(() => true, () => false), readFile: path => readFile(path, 'utf8'),
+      mkdir: async path => { await mkdir(path, { recursive: true }); }, writeFile: (path, content) => writeFile(path, content),
+      remove: path => rm(path, { force: true }) }, process: { which: async () => null, run: async () => { throw new Error('unexpected process'); } } });
+  const config = { staticDir: paths.dataDir, logDir: paths.logDir, backupDir: paths.backupDir, clashFilename: 'clash.yaml' };
+  const artifacts = new ArtifactService({ config, state, logger, external, clash, templateEditor: editor,
+    local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
+    remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) } });
+  const status = new StatusService({ config, logger, mihomo: clash, metadata: { version: 'test' } });
+  return { artifacts, clash, status };
 }
 
 describe('Dashboard template editor', () => {
@@ -71,14 +85,7 @@ describe('Dashboard template editor', () => {
     const source = await external.create({ name: 'Feed', url: 'https://feed.example/sub' });
     const editor = new TemplateEditor(paths, state, async () => [], external);
     external.onLinesRemoved = ids => editor.pruneRemoved(ids);
-    const logger = { debug() {}, info() {}, warn() {}, error() {} };
-    const clash = new MihomoAdapter({ paths, runtimeDir: paths.dataDir, logger,
-      fs: { exists: path => access(path).then(() => true, () => false), readFile: path => readFile(path, 'utf8'),
-        mkdir: async path => { await mkdir(path, { recursive: true }); }, writeFile: (path, content) => writeFile(path, content),
-        remove: path => rm(path, { force: true }) }, process: { which: async () => null, run: async () => { throw new Error('unexpected process'); } } });
-    const artifacts = new ArtifactService({ config: { staticDir: paths.dataDir, logDir: paths.logDir, backupDir: paths.backupDir, clashFilename: 'clash.yaml' },
-      state, logger, external, clash, templateEditor: editor, local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
-      remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) } });
+    const { artifacts, clash } = publicationFixture(paths, state, external, editor);
     expect(await artifacts.preflight()).toMatchObject({ nodesEstimated: 2 });
     await external.refresh(source.id);
     expect(await artifacts.preflight()).toMatchObject({ nodesEstimated: 1 });
@@ -117,6 +124,53 @@ describe('Dashboard template editor', () => {
     expect(emptyGroup['include-all-proxies']).toBe(true);
     expect(new RegExp(emptyGroup.filter).test('an unrelated line')).toBe(false);
     expect(YAML.parse(await readFile(user, 'utf8'))['proxy-groups'][0]).not.toHaveProperty('include-all-proxies');
+  });
+
+  it.each(['automatic', 'manual'] as const)('publishes partial and zero matches for %s selections with safe diagnostic names', async mode => {
+    const { paths } = await fixture();
+    const state = new FileStateStore(paths);
+    const links = ['North', 'South', 'East', 'trojan://private-value@private.example:443'].map((name, index) =>
+      `trojan://fixture${index}@host${index}.example:443#${encodeURIComponent(name)}`);
+    let upstream = links.join('\n');
+    let now = 0;
+    const external = new ExternalSourceService(state, async () => {
+      if (!upstream) throw new Error('fetch failed');
+      return upstream;
+    }, () => new Date(now), async lines => new Map(lines.map(({ id }) => [id, mode === 'automatic' ? 'reachable' : 'unreachable'])));
+    const source = await external.create({ name: 'feed', url: 'https://feed.example/sub' });
+    await external.refresh(source.id);
+    const editor = new TemplateEditor(paths, state, async () => [], external);
+    const view = await editor.read();
+    if (mode === 'manual') await editor.save({ ...view.draft, overrides: Object.fromEntries(view.lines.map(line => [line.id, true])) });
+    const { artifacts, status } = publicationFixture(paths, state, external, editor);
+    expect((await artifacts.updateSubscription()).nodesCount).toBe(4);
+
+    upstream = links.slice(0, 2).join('\n');
+    const partial = await artifacts.preflight();
+    const partialWarning = '模板已选 4 条线路，本次匹配 2 条，缺失线路：East、名称已隐藏';
+    expect(partial).toMatchObject({ ready: true, nodesEstimated: 2, warnings: [partialWarning] });
+    const reduced = await artifacts.updateSubscription({ snapshot: partial.snapshot });
+    expect(reduced.nodesCount).toBe(2);
+    expect(reduced.warnings).toContain(partialWarning);
+    expect(await status.getStatus()).toMatchObject({ nodesCount: 2 });
+    const previous = await artifacts.getFileContent('clash.yaml');
+    upstream = '';
+    now += 73 * 3600_000;
+    expect(await artifacts.preflight()).toMatchObject({ ready: false });
+    await expect(artifacts.updateSubscription()).rejects.toThrow('没有找到有效');
+    expect(await artifacts.getFileContent('clash.yaml')).toEqual(previous);
+
+    upstream = 'trojan://replacement@unrelated.example:443#Unrelated';
+    const empty = await artifacts.preflight();
+    expect(empty).toMatchObject({ ready: true, nodesEstimated: 0 });
+    expect(empty.warnings.join()).toContain('模板已选 4 条线路，本次匹配 0 条');
+    expect(empty.warnings.join()).not.toContain('private-value');
+    const published = await artifacts.updateSubscription({ snapshot: empty.snapshot });
+    expect(published.nodesCount).toBe(0);
+    expect(published.warnings).toContain(empty.warnings[0]);
+    expect(YAML.parse((await artifacts.getFileContent('clash.yaml')).toString()).proxies).toEqual([]);
+    expect(await status.getStatus()).toMatchObject({ clashExists: true, nodesCount: 0 });
+    expect((await editor.read()).lines.filter(line => line.selected)).toHaveLength(4);
   });
 
   it('resolves an on-disk group to its original line when a new line takes its old name', async () => {

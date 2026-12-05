@@ -15,20 +15,26 @@ export interface StoredLine {
 export type ExternalLineProbe = (entries: readonly Pick<StoredLine, 'id' | 'proxy'>[],
   onLineFinished?: (id: string, untestedReason?: UntestedReason) => void) => Promise<ReadonlyMap<string, LineHealth>>;
 
-function connection(proxy: ClashProxy, includeCredentials: boolean): string {
+type MatchMode = 'exact' | 'withoutCredentials' | 'withoutEndpoint';
+
+function connection(proxy: ClashProxy, mode: MatchMode): string {
   const { name, ...fields } = proxy;
-  if (!includeCredentials) {
+  if (mode === 'withoutEndpoint') {
+    delete fields.server;
+    delete fields.port;
+  }
+  if (mode === 'withoutCredentials') {
     delete fields.password;
     delete fields.uuid;
   }
-  return JSON.stringify(fields, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+  return JSON.stringify(mode === 'withoutEndpoint' ? [name, fields] : fields, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
 }
 
 type Candidate = Pick<StoredLine, 'proxy' | 'url'>;
 
 export function legacyConnectionKey(proxy: ClashProxy): string {
-  return createHash('sha256').update(connection(proxy, true)).digest('hex');
+  return createHash('sha256').update(connection(proxy, 'exact')).digest('hex');
 }
 
 export function lineCandidates(urls: readonly string[], proxies: readonly ClashProxy[]): Candidate[] {
@@ -41,10 +47,10 @@ export function lineCandidates(urls: readonly string[], proxies: readonly ClashP
   return [...candidates, ...proxies.map(proxy => ({ proxy }))].filter(({ proxy }) => !isExternalInfoName(proxy.name));
 }
 
-function byConnection<T extends Candidate>(items: readonly T[], includeCredentials: boolean) {
+function byConnection<T extends Candidate>(items: readonly T[], mode: MatchMode) {
   const groups = new Map<string, T[]>();
   for (const item of items) {
-    const key = connection(item.proxy, includeCredentials);
+    const key = connection(item.proxy, mode);
     const matches = groups.get(key);
     if (matches) matches.push(item);
     else groups.set(key, [item]);
@@ -55,8 +61,8 @@ function byConnection<T extends Candidate>(items: readonly T[], includeCredentia
 // First consume exact connections. A remaining one-to-one match can then safely inherit
 // the previous ID after a credential change, even when multiple lines share an endpoint.
 export function matchLines(candidates: Candidate[], previous: readonly StoredLine[]): Map<string, StoredLine> {
-  const current = byConnection(candidates, true);
-  const exact = new Map(previous.map(line => [connection(line.proxy, true), line]));
+  const current = byConnection(candidates, 'exact');
+  const exact = new Map(previous.map(line => [connection(line.proxy, 'exact'), line]));
   const matched = new Map<string, StoredLine>();
   const used = new Set<string>();
   const added: Candidate[] = [];
@@ -65,21 +71,35 @@ export function matchLines(candidates: Candidate[], previous: readonly StoredLin
     if (line) { matched.set(key, line); used.add(line.id); }
     else added.push(candidate!);
   }
-  const retired = byConnection(previous.filter(line => !used.has(line.id)), false);
-  for (const [key, remaining] of byConnection(added, false)) {
+  const retired = byConnection(previous.filter(line => !used.has(line.id)), 'withoutCredentials');
+  for (const [key, remaining] of byConnection(added, 'withoutCredentials')) {
     const old = retired.get(key);
-    if (remaining.length === 1 && old?.length === 1) matched.set(connection(remaining[0]!.proxy, true), old[0]!);
+    if (remaining.length === 1 && old?.length === 1) {
+      matched.set(connection(remaining[0]!.proxy, 'exact'), old[0]!);
+      used.add(old[0]!.id);
+    }
+  }
+  // A provider may move a named line to a new host. Require its credentials and
+  // all other settings to agree, and a unique identity in each complete catalog.
+  const unique = [...current.values()].map(items => items[0]!);
+  const oldEndpoints = byConnection(previous, 'withoutEndpoint');
+  for (const [identity, entries] of byConnection(unique, 'withoutEndpoint')) {
+    const old = oldEndpoints.get(identity);
+    const candidate = entries[0]!;
+    if (entries.length !== 1 || old?.length !== 1 || used.has(old[0]!.id) || !candidate.proxy.name?.trim()) continue;
+    const key = connection(candidate.proxy, 'exact');
+    if (!matched.has(key)) matched.set(key, old[0]!);
   }
   return matched;
 }
 
 export function identifyLines(candidates: Candidate[], previous: readonly StoredLine[]) {
   const matched = matchLines(candidates, previous);
-  return candidates.map(candidate => ({ ...candidate, previous: matched.get(connection(candidate.proxy, true)) }));
+  return candidates.map(candidate => ({ ...candidate, previous: matched.get(connection(candidate.proxy, 'exact')) }));
 }
 
 export function reconcileLines(urls: string[], proxies: ClashProxy[], previous: readonly StoredLine[]): StoredLine[] {
-  const unique = byConnection(lineCandidates(urls, proxies), true);
+  const unique = byConnection(lineCandidates(urls, proxies), 'exact');
   return identifyLines([...unique.values()].map(entries => entries[0]!), previous).map(({ previous: old, ...candidate }) => ({
     ...candidate, id: old?.id ?? randomUUID(), health: 'untested', checkedAt: null, untestedReason: 'not-run',
   }));

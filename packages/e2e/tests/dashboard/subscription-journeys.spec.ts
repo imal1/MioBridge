@@ -66,7 +66,7 @@ test('订阅首页一键生成首份 Clash 配置，并保留任务历史入口'
   await expect(page.getByRole('heading', { name: '尚未生成订阅' })).toBeVisible();
   const submitted = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/subscription-jobs' && response.request().method() === 'POST');
-  await page.getByRole('button', { name: '生成订阅', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: '生成订阅', exact: true }).click();
   const response = await submitted;
   expect(response.status()).toBe(202);
   const { data: { jobId } } = await response.json();
@@ -89,7 +89,7 @@ test('首次未生成时保留添加来源入口，并显示生成被拒的原�
   await expect(page.getByRole('button', { name: '复制订阅地址' })).toBeDisabled();
   await expect(page.getByRole('link', { name: '添加外部订阅源' })).toHaveAttribute('href', '/sources');
   await expect(page.getByRole('link', { name: '添加服务器' })).toHaveAttribute('href', '/nodes?intent=add');
-  const update = page.getByRole('button', { name: '生成订阅', exact: true });
+  const update = page.getByRole('banner').getByRole('button', { name: '生成订阅', exact: true });
   await update.click();
   await expect(page.getByRole('alert')).toContainText('提交生成任务失败：没有可读来源');
   await expect(update).toBeEnabled();

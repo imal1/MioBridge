@@ -1,13 +1,13 @@
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { Task, TaskContent, TaskItem, TaskTrigger } from '@/components/ai-elements/task'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { CircleCheck, CircleAlert, RefreshCw, Rss } from 'lucide-react'
+import { CircleCheck, CircleAlert, Rss } from 'lucide-react'
 import { SubscriptionLinks } from '@/components/SubscriptionLinks'
 import { useConvertModal } from '@/context/AppContext'
 import { subscriptionErrorMessage } from '@/lib/errorMessage'
-import { queryKeys, useArtifacts, useStartSubscriptionJob, useSubscriptionJobs } from '@/lib/queries'
+import { queryKeys, useArtifacts, useSubscriptionJobs } from '@/lib/queries'
 import { sourceStatus, type SubscriptionJob } from '@/lib/types'
 
 const jobStatus = { queued: '排队中', running: '生成中', succeeded: '生成成功', partial: '部分成功', failed: '生成失败', blocked: '发布已拦截' }
@@ -26,12 +26,7 @@ export default function SubscriptionHome() {
   const client = useQueryClient()
   const artifacts = useArtifacts({ refetchInterval: 5000 })
   const jobs = useSubscriptionJobs({ refetchInterval: 5000 })
-  const start = useStartSubscriptionJob()
-  const submitting = useRef(false)
-  const [submissionError, setSubmissionError] = useState('')
   const current = jobs.data?.find(activeJob) ?? jobs.data?.[0]
-  const updating = start.isPending || (current && activeJob(current))
-  const updateDisabled = updating || jobs.isPending || jobs.isError
   const { open } = useConvertModal()
   const artifact = artifacts.data?.find(item => item.name === 'clash.yaml')
   const usable = Boolean(artifact?.exists && artifact.valid)
@@ -50,29 +45,8 @@ export default function SubscriptionHome() {
     }
   }, [client, latest?.id])
 
-  async function generate() {
-    if (updateDisabled || submitting.current) return
-    submitting.current = true
-    setSubmissionError('')
-    const fallback = '无法创建订阅任务'
-    try {
-      const result = await start.mutateAsync()
-      if (!result.success || !result.data?.jobId) setSubmissionError(subscriptionErrorMessage(result.error, fallback))
-    } catch (cause) {
-      setSubmissionError(subscriptionErrorMessage(cause, fallback))
-    } finally {
-      submitting.current = false
-    }
-  }
-
   return <div className="max-w-3xl space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h1 className="text-2xl font-bold">订阅</h1>
-      <OperationAction size="sm" disabled={updateDisabled} onClick={generate}>
-        <RefreshCw aria-hidden="true" />{updating ? '生成中…' : '生成订阅'}
-      </OperationAction>
-    </div>
-    {submissionError && <p role="alert" className="text-sm text-destructive">提交生成任务失败：{submissionError}</p>}
+    <h1 className="text-2xl font-bold">订阅</h1>
     <section className="mb-card space-y-5 p-5 sm:p-7">
       <div className="space-y-1" aria-live="polite">
         <h2 className="flex items-center gap-2 text-xl font-semibold"><Icon aria-hidden="true" className="size-5 text-primary" />{title}</h2>
@@ -88,6 +62,9 @@ export default function SubscriptionHome() {
     </section>
     {current && <div className="space-y-2 text-sm">
       <p role="status">最近任务 · {jobStatus[current.status]} · {activeJob(current) ? `${current.progress}%` : `${current.nodesGenerated} 个节点`}</p>
+      {!!current.warnings?.length && <ul aria-label="任务提示" className="list-disc space-y-1 break-words pl-5">
+        {current.warnings.map((warning, index) => <li key={index}>{subscriptionErrorMessage(warning, '任务警告')}</li>)}
+      </ul>}
       {!!current.externalSources?.length && <Task defaultOpen={false}><TaskTrigger title="查看任务采集记录" /><TaskContent>
         {current.externalSources.map(source => <TaskItem key={source.id} className="break-words">{source.name} · {sourceStatus[source.status]} · {source.nodeCount} 个节点</TaskItem>)}
       </TaskContent></Task>}

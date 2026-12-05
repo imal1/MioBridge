@@ -153,7 +153,7 @@ export default function Dashboard({ staticPreview = false, initialCluster = null
         actions={!staticPreview && (
           <>
             <ActionLink size="sm" variant="default" to="/nodes"><Plus size="1em" />添加服务器</ActionLink>
-            <ActionLink size="sm" variant="outline" to="/subscription"><RefreshCw size="1em" />生成订阅</ActionLink>
+            <ActionLink size="sm" variant="outline" to="/subscription"><RefreshCw size="1em" />订阅状态</ActionLink>
           </>
         )}
       />

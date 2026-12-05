@@ -28,14 +28,14 @@ describe('Cluster Dashboard Page', () => {
     expect(screen.getByText('1/2')).toBeDefined()
     expect(screen.getByText('1/4 可用')).toBeDefined()
     expect(screen.queryByRole('button', { name: '立即更新订阅' })).toBeNull()
-    expect(screen.getByRole('link', { name: /生成订阅/ })).toBeDefined()
+    expect(screen.getByRole('link', { name: /订阅状态/ })).toBeDefined()
   })
 
   it('exposes the redesign header shortcuts', async () => {
     const Dashboard = (await import('@/components/Dashboard')).default
     renderWithClient(<MemoryRouter><Dashboard initialCluster={null} initialError={null} /></MemoryRouter>)
-    // 重设计头部动作：添加服务器 → /nodes，生成订阅 → /subscription。
+    // 重设计头部动作：添加服务器 → /nodes，订阅状态 → /subscription。
     expect(screen.getByRole('link', { name: /添加服务器/ })).toBeDefined()
-    expect(screen.getByRole('link', { name: /生成订阅/ })).toBeDefined()
+    expect(screen.getByRole('link', { name: /订阅状态/ })).toBeDefined()
   })
 })

@@ -393,8 +393,7 @@ export class ExternalSourceService {
         urls = parsed.urls;
         clashProxies = parsed.clashProxies;
         skipReasons = parsed.skipReasons;
-        const confirmedEmpty = parsed.empty && source.catalogUpdatedAt && source.lines?.length === 0;
-        if (!urls.length && !clashProxies.length && !confirmedEmpty) error = skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点';
+        if (!urls.length && !clashProxies.length && !parsed.empty) error = skipReasons.map(item => item.reason).join('、') || '订阅中没有代理节点';
       } catch (cause) { error = cause instanceof SubscriptionReadError ? cause.message : '读取上游订阅失败'; }
       await this.mutate(sources => {
         const current = sources.find(s => s.revision === source.revision);

@@ -35,12 +35,15 @@ test.describe('E00 · 移动端导航与响应式壳层', () => {
     await expectWithinWidth(row.getByRole('link', { name: '下载' }));
   });
 
-  test('任务历史的重试、强制发布和日志操作均在屏幕宽度内', async ({ page, control }) => {
-    for (const [status, action] of [['failed', '重试'], ['blocked', '强制发布']] as const) {
+  test('任务历史在手机上保留重试、日志和唯一的顶栏生成入口', async ({ page, control }) => {
+    for (const status of ['failed', 'blocked'] as const) {
       await control({ subscriptionJobStatus: status });
       await page.goto('/manage/jobs');
       const history = page.getByRole('table', { name: '任务历史' });
-      await expectWithinWidth(history.getByRole('button', { name: action }));
+      await expectWithinWidth(page.getByRole('banner').getByRole('button', { name: '生成订阅' }));
+      if (status === 'failed') await expectWithinWidth(history.getByRole('button', { name: '重试' }));
+      else await expectWithinWidth(history.getByText('可从顶栏重新生成订阅。'));
+      await expect(history.getByRole('button', { name: '强制发布' })).toHaveCount(0);
       await expectWithinWidth(history.getByRole('link', { name: '日志' }));
     }
   });

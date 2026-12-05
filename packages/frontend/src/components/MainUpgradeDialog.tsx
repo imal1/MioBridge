@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiService, type MainUpgradeStatus } from '@/lib/api'
+import { ApiError, apiService, type MainUpgradeStatus } from '@/lib/api'
+import { useStatus } from '@/lib/queries'
 import { errorMessage } from '@/lib/errorMessage'
 import { OperationAction } from './shared/OperationAction'
 import { OperationDialog } from './shared/OperationDialog'
@@ -8,40 +9,49 @@ import { OperationDialog } from './shared/OperationDialog'
 const startKey = ['main-upgrade', 'start'] as const
 const statusKey = ['main-upgrade', 'status'] as const
 
+function missingUpgradeRoute(error: unknown) {
+  return error instanceof ApiError && error.status === 404
+}
+
 function awaitingRestart(status?: MainUpgradeStatus) {
   return status?.task?.state === 'installed' && status.currentVersion !== status.task.targetVersion
 }
 
 export function useMainUpgradeStatus(open: boolean) {
-  return useQuery({
+  const status = useQuery({
     queryKey: statusKey,
     queryFn: () => apiService.getMainUpgrade(),
     retry: false,
     refetchInterval: query => {
       if (!open) return false
       const status = query.state.data
-      if (query.state.status === 'error' || status?.task?.state === 'running' || awaitingRestart(status)) return 2000
+      if (status?.task?.state === 'running' || awaitingRestart(status)) return 2000
+      if (query.state.status === 'error') return missingUpgradeRoute(query.state.error) ? false : 2000
       if (status?.task?.state === 'manual' && status.currentVersion !== status.task.targetVersion) return 5000
       return false
     },
   })
+  const missing = missingUpgradeRoute(status.error)
+  const fallback = useStatus({ enabled: missing, retry: false })
+  const current = missing ? fallback.data?.version : status.data?.currentVersion
+  return { status, fallback, current, missing }
 }
 
-export default function MainUpgradeDialog({ status, onClose }: {
-  status: ReturnType<typeof useMainUpgradeStatus>
+export default function MainUpgradeDialog({ upgrade, onClose }: {
+  upgrade: ReturnType<typeof useMainUpgradeStatus>
   onClose: () => void
 }) {
   const cache = useQueryClient()
   const submitting = useRef(false)
   const previousTaskId = useRef<string | undefined>(undefined)
   const starting = useIsMutating({ mutationKey: startKey }) > 0
-  const current = status.data?.currentVersion
+  const { status, fallback, current, missing } = upgrade
   const task = status.data?.task
   const active = task?.state === 'running' || awaitingRestart(status.data)
   const release = useQuery({
     queryKey: ['main-upgrade', 'release'],
     queryFn: () => apiService.checkMainUpgrade(),
-    enabled: Boolean(current) && !active,
+    enabled: Boolean(current) && !active && !missing,
     staleTime: 0,
     retry: false,
   })
@@ -71,7 +81,10 @@ export default function MainUpgradeDialog({ status, onClose }: {
   const retryInstall = task?.state === 'failed' && task.targetVersion === target
   const available = current && target && (current !== target || retryInstall) && !blockedTarget
   const reconnecting = active && (status.isError || awaitingRestart(status.data))
-  const failure = start.error ?? (reconnecting ? null : status.error) ?? (!active ? release.error : null)
+  const routeHint = missing && (current && /^\d+\.\d+\.\d+$/.test(current) && current.localeCompare('2.1.5', 'en', { numeric: true }) < 0
+    ? '网页升级从 v2.1.5 开始支持。请在主控运行 miobridge upgrade，完成后点击「重新检查」。'
+    : '当前控制台的升级接口返回 404。请核对运行中的主控版本，以及反向代理是否把本路径下的 /api/ 请求转发到同一主控。')
+  const failure = routeHint || (start.error ?? (reconnecting ? null : status.error) ?? (!active ? release.error : null))
   const taskTitle = task?.state === 'partial' ? '主控文件已更新，本机 Agent 升级失败'
     : task?.state === 'failed' ? '主控升级失败'
     : manual ? `v${task.targetVersion} 已安装，重启控制台后生效`
@@ -81,11 +94,12 @@ export default function MainUpgradeDialog({ status, onClose }: {
   const retry = () => {
     start.reset()
     void status.refetch()
-    if (current && !active) void release.refetch()
+    if (missing) void fallback.refetch()
+    else if (current && !active) void release.refetch()
   }
 
   return <OperationDialog open onOpenChange={value => { if (!value) onClose() }}
-    heading="主控升级" description={current ? `当前运行版本：v${current}` : '正在读取主控版本…'}>
+    heading="主控升级" description={current ? `当前运行版本：v${current}` : status.isError ? '未能读取主控版本' : '正在读取主控版本…'}>
     <div className="space-y-3 text-sm" aria-live="polite">
       {active && <p>{reconnecting ? '正在重新连接控制台，等待确认运行版本…' : task?.message}</p>}
       {taskTitle && <p className="font-medium">{taskTitle}</p>}
