@@ -35,6 +35,8 @@ curl -fsSL https://raw.githubusercontent.com/imal1/MioBridge/main/scripts/instal
 
 在服务器上运行 `miobridge auth init`，按提示输入管理员用户名和密码，然后通过 HTTPS 打开控制台并登录。只有令牌的旧安装先运行 `miobridge upgrade`。如果站点仍有 Nginx Basic Auth，先保留它，验证能用应用账号登录并打开管理页面后再切换。[升级与反代切换](docs/DEPLOYMENT.md#从旧-nginx-basic-auth-升级)
 
+登录后点击桌面侧栏底部或移动端顶栏的 MioBridge 版本号。控制台会检查更新，显示当前版本和目标版本。确认后可在同一弹框查看升级进度、任务日志和重启结果。
+
 ## CLI
 
 ```bash

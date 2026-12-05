@@ -115,6 +115,45 @@ describe('CLI self maintenance', () => {
     expect(events.some(event => event.startsWith('Resolving'))).toBe(false);
   });
 
+  it('repairs missing Dashboard assets on a Web retry even if the CLI was already replaced', async () => {
+    const { service, dashboards } = harness({}, { currentVersion: '1.2.3' });
+    const observe = vi.fn();
+    await service.upgrade(observe, { reinstall: true });
+    expect(dashboards).toHaveLength(1);
+    expect(observe).toHaveBeenCalledWith('installed', expect.any(String));
+  });
+
+  it('checks the normalized pinned target without downloading or installing', async () => {
+    const latestVersion = vi.fn();
+    const download = vi.fn();
+    const { service, installed } = harness({ latestVersion, download }, { targetVersion: 'v1.2.3' });
+    await expect(service.targetVersion()).resolves.toBe('1.2.3');
+    expect(latestVersion).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+    expect(installed).toEqual([]);
+  });
+
+  it('reports a post-install Agent failure and keeps the original CLI error', async () => {
+    const failure = new Error('Agent health check failed');
+    const observe = vi.fn();
+    const { service, versions } = harness({}, { afterInstall: async () => { throw failure; } });
+    await expect(service.upgrade(observe)).rejects.toBe(failure);
+    expect(versions).toEqual(['1.2.3']);
+    expect(observe.mock.calls).toEqual([['partial', failure.message]]);
+  });
+
+  it('reports manual intervention when dashboard detection fails', async () => {
+    const observe = vi.fn();
+    const serviceControl = {
+      detect: async () => { throw new Error('systemd unavailable'); },
+      refreshUnit: vi.fn(), restart: vi.fn(),
+    };
+    const { service } = harness({}, { serviceControl });
+    await expect(service.upgrade(observe)).resolves.toBe('MioBridge and dashboard upgraded from 1.0.0 to 1.2.3.');
+    expect(observe).toHaveBeenCalledWith('manual', expect.stringContaining('systemd unavailable'));
+    expect(serviceControl.restart).not.toHaveBeenCalled();
+  });
+
   it('relays download progress and retry notices', async () => {
     const events: string[] = [];
     const { service } = harness({
@@ -133,8 +172,14 @@ describe('CLI self maintenance', () => {
   it('restarts a running systemd dashboard after the upgrade', async () => {
     const refreshUnit = vi.fn(async () => undefined);
     const restart = vi.fn(async () => undefined);
-    const { service } = harness({}, { serviceControl: { detect: async () => 'systemd', refreshUnit, restart } });
-    await expect(service.upgrade()).resolves.toContain('definition refreshed and restarted');
+    const observe = vi.fn();
+    const { service } = harness({}, {
+      serviceControl: { detect: async () => 'systemd', refreshUnit, restart },
+      afterInstall: async () => '需升级 Agent 的子服务器：上海',
+    });
+    await expect(service.upgrade(observe)).resolves.toContain('definition refreshed and restarted');
+    expect(observe).toHaveBeenCalledWith('installed', expect.stringContaining('需升级 Agent 的子服务器：上海'));
+    expect(restart.mock.invocationCallOrder[0]).toBeLessThan(observe.mock.invocationCallOrder[0]!);
     expect(refreshUnit).toHaveBeenCalledOnce();
     expect(restart).toHaveBeenCalledOnce();
     expect(refreshUnit.mock.invocationCallOrder[0]).toBeLessThan(restart.mock.invocationCallOrder[0]!);
@@ -154,7 +199,9 @@ describe('CLI self maintenance', () => {
     const restart = vi.fn(async () => undefined);
     const { service } = harness({}, { serviceControl: { detect: async () => 'external', refreshUnit, restart } });
     // 前台进程挂在用户自己的终端上，杀掉它无法原地重启，只能明确警告。
-    await expect(service.upgrade()).resolves.toContain('restart it manually');
+    const observe = vi.fn();
+    await expect(service.upgrade(observe)).resolves.toContain('restart it manually');
+    expect(observe).toHaveBeenCalledWith('manual', expect.stringContaining('restart it manually'));
     expect(refreshUnit).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
   });
@@ -164,7 +211,9 @@ describe('CLI self maintenance', () => {
     const restart = vi.fn(async () => { throw new Error('systemctl busy'); });
     const { service } = harness({}, { serviceControl: { detect: async () => 'systemd', refreshUnit, restart } });
     // 二进制和 dashboard 已经装好了，重启失败只能降级为带指引的警告。
-    const message = await service.upgrade();
+    const observe = vi.fn();
+    const message = await service.upgrade(observe);
+    expect(observe).toHaveBeenCalledWith('manual', expect.stringContaining('systemctl busy'));
     expect(message).toContain('upgraded from 1.0.0 to 1.2.3');
     expect(message).toContain('miobridge dashboard start');
   });

@@ -27,6 +27,8 @@ not clone or build the source tree. Runtime files live under
 
 On the server, run `miobridge auth init` and enter the administrator username and password at the prompts. Open the Dashboard over HTTPS and sign in with that account. For an existing token-only installation, run `miobridge upgrade` first. Keep any Nginx Basic Auth in place until you have signed in and opened a protected page. [Upgrade and proxy cutover](docs/CLI.md#upgrading-a-dashboard-behind-nginx)
 
+Click the MioBridge version at the bottom of the desktop sidebar or in the mobile header to check for an update. Confirm the target version to upgrade, then reopen the same dialog to see progress, logs, and the version running after restart.
+
 ## Dashboard 模板与外部线路
 
 在 Dashboard 的「管理 → 外部订阅源」添加上游 URL 或粘贴一批节点链接，在对应卡片点击「更新」。要发布本站订阅，在「订阅」页点击「生成订阅」。刷新只更新该来源的线路清单与检测状态。主控通过每条可检测的线路访问固定测试地址，预期 HTTP 204；无法执行检测时显示「未检测」。同名线路可分别勾选。上游仅轮换密码或 UUID 时保留已有选择，确认删除的线路从清单和组成员中移除。上游只返回部分可解析内容时，页面显示原因，并保留上次有效清单。

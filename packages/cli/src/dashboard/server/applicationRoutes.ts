@@ -16,6 +16,20 @@ interface ApiEnvelope<T> {
 }
 
 export function registerApplicationRoutes(registrar: DashboardRouteRegistrar, deps: DashboardServerDependencies): void {
+  route(registrar, 'GET', '/api/main-upgrade', async (req, res) => {
+    res.header('Cache-Control', 'no-store');
+    res.json(envelope(req, deps.upgrade ? await deps.upgrade.get() : { currentVersion: CLI_VERSION, task: null }));
+  });
+  route(registrar, 'GET', '/api/main-upgrade/check', async (req, res) => {
+    res.header('Cache-Control', 'no-store');
+    if (!deps.upgrade) return sendError(req, res, 'NOT_AVAILABLE', '当前运行环境不支持升级', false, 501);
+    res.json(envelope(req, await deps.upgrade.check()));
+  });
+  route(registrar, 'POST', '/api/main-upgrade', async (req, res) => {
+    if (!deps.upgrade) return sendError(req, res, 'NOT_AVAILABLE', '当前运行环境不支持升级', false, 501);
+    const target = string(object(req.body).targetVersion, 'targetVersion');
+    res.status(202).json(envelope(req, await deps.upgrade.start(target)));
+  });
   route(registrar, 'POST', '/api/onboarding/local', async (req, res) => {
     if (!deps.operations.prepareLocal) return sendError(req, res, 'NOT_AVAILABLE', '当前运行环境不支持本机准备', false, 501);
     await sendResult(req, res, await deps.operations.prepareLocal());
@@ -598,6 +612,9 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     ['Compatibility', 'GET', '/clash.yaml', 'Clash YAML 产物'],
     ['Artifacts', 'GET', '/api/file/clash', '下载 Clash YAML 产物'],
     ['Compatibility', 'POST', '/api/update', '兼容订阅生成端点'],
+    ['Maintenance', 'GET', '/api/main-upgrade', '查询主控运行版本和最近升级任务'],
+    ['Maintenance', 'GET', '/api/main-upgrade/check', '检查主控目标版本'],
+    ['Maintenance', 'POST', '/api/main-upgrade', '升级主控到已确认版本'],
     ['Onboarding', 'POST', '/api/onboarding/local', '准备本机服务器档案'],
     ['Compatibility', 'GET', '/api/update', '返回 405；请使用 POST'],
     ['Deprecated', 'GET', '/api/yaml/config', '兼容旧客户端；请迁移到新配置或部署接口'],
@@ -624,7 +641,7 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
     },
     paths: paths.reduce<Record<string, Record<string, unknown>>>((document, [tag, method, path, summary]) => {
       const sourceRoute = path.startsWith('/api/subscription-sources');
-      const accepted = method === 'POST' && (path === '/api/deployments' || path === '/api/subscription-jobs');
+      const accepted = method === 'POST' && (path === '/api/main-upgrade' || path === '/api/deployments' || path === '/api/subscription-jobs');
       const body = requestBodyFor(method, path);
       document[path] = {
         ...(document[path] ?? {}),
@@ -632,7 +649,7 @@ function openApiDocument(req: DashboardRequest): Record<string, unknown> {
           tags: [tag], summary, ...(tag === 'Deprecated' ? { deprecated: true } : {}),
           parameters: parametersFor(method, path),
           ...(body ? { requestBody: body } : {}),
-          ...(sourceRoute || path.startsWith('/api/template') || path === '/api/file/clash' ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
+          ...(sourceRoute || tag === 'Maintenance' || path.startsWith('/api/template') || path === '/api/file/clash' ? { security: [{ adminToken: [] }, { adminSession: [] }] } : {}),
           responses: sourceRoute ? sourceResponses(method, path) : {
             [accepted ? 202 : 200]: { description: accepted ? '任务已接受并进入队列' : '成功' },
             400: { description: '请求字段无效' },
@@ -827,6 +844,7 @@ const templateBody = jsonBody('选择线路、策略组、规则包、单条例�
 }, ['overrides', 'groups', 'rules', 'packs', 'fallback']));
 
 const REQUEST_BODIES: Record<string, Record<string, unknown>> = {
+  'POST /api/main-upgrade': jsonBody('管理员已确认的目标版本', true, objectSchema({ targetVersion: STRING_SCHEMA }, ['targetVersion'])),
   'POST /api/cluster/nodes': jsonBody('新建节点档案', true, objectSchema({
     name: STRING_SCHEMA, host: STRING_SCHEMA, location: STRING_SCHEMA,
     tags: { type: 'array', items: STRING_SCHEMA }, kernels: KERNELS_SCHEMA, proxy: NODE_PROXY_SCHEMA, ...SSH_PROPERTIES,

@@ -8,6 +8,7 @@ export interface DownloadProgressHooks {
 
 /** 升级完成后可能仍在运行旧版本的 dashboard 形态。 */
 export type RunningDashboard = 'systemd' | 'external' | 'none';
+export type UpgradeOutcome = 'installed' | 'manual' | 'partial';
 
 export interface SelfMaintenanceAdapters {
   platform(): Promise<LinuxPlatform>;
@@ -71,14 +72,20 @@ export class SelfMaintenanceService {
     this.repository = options.repository ?? 'imal1/miobridge';
   }
 
-  async upgrade(): Promise<string> {
+  async targetVersion(): Promise<string> {
+    return normalizeVersion(this.options.targetVersion ?? await this.options.adapters.latestVersion(this.repository));
+  }
+
+  async upgrade(observe?: (state: UpgradeOutcome, message: string) => void, options: { reinstall?: boolean } = {}): Promise<string> {
     const progress = this.options.progress ?? (() => undefined);
     const platform = await this.options.adapters.platform();
     if (!this.options.targetVersion) progress(`Resolving latest release of ${this.repository}...`);
-    const version = normalizeVersion(
-      this.options.targetVersion ?? await this.options.adapters.latestVersion(this.repository),
-    );
-    if (version === normalizeVersion(this.options.currentVersion)) return `MioBridge ${version} is already up to date.`;
+    const version = await this.targetVersion();
+    if (!options.reinstall && version === normalizeVersion(this.options.currentVersion)) {
+      const message = `MioBridge ${version} is already up to date.`;
+      observe?.('installed', message);
+      return message;
+    }
 
     const archive = `miobridge-${version}-linux-${platform.architecture}.tar.gz`;
     const baseUrl = this.options.releaseBaseUrl ?? `https://github.com/${this.repository}/releases/download/v${version}`;
@@ -122,9 +129,18 @@ export class SelfMaintenanceService {
     await this.options.adapters.installDashboard(this.options.dashboardPath, archiveData);
     await this.installTemplate(archiveData, progress);
     await this.options.adapters.writeVersion(join(dirname(this.options.executablePath), '.miobridge-cli-version'), version);
-    const linked = await this.options.afterInstall?.(version) ?? '';
+    let linked: string;
+    try {
+      linked = await this.options.afterInstall?.(version) ?? '';
+    } catch (error) {
+      observe?.('partial', error instanceof Error ? error.message : String(error));
+      throw error;
+    }
     const upgraded = `MioBridge and dashboard upgraded from ${this.options.currentVersion} to ${version}.`;
-    return `${upgraded}${linked ? ` ${linked}` : ''}${await this.handOverRunningDashboard(version, progress)}`;
+    const handover = await this.handOverRunningDashboard(version, progress);
+    const message = [upgraded, linked, handover.message].filter(Boolean).join(' ');
+    observe?.(handover.state, handover.warning ? `${message} ${handover.warning}` : message);
+    return message;
   }
 
   /**
@@ -150,24 +166,31 @@ export class SelfMaintenanceService {
   }
 
   /** 磁盘上的新版本就位后，处理还在跑旧版本的服务；返回追加到结果末尾的说明。 */
-  private async handOverRunningDashboard(version: string, progress: (message: string) => void): Promise<string> {
+  private async handOverRunningDashboard(version: string, progress: (message: string) => void): Promise<{
+    state: 'manual' | 'installed'; message?: string; warning?: string;
+  }> {
     const control = this.options.serviceControl;
-    if (!control) return '';
+    if (!control) return { state: 'installed' };
     let running: RunningDashboard = 'none';
-    try { running = await control.detect(); } catch { return ''; } // 探测失败不能拖垮已完成的升级。
-    if (running === 'external') {
-      return ` A running dashboard not managed by systemd still serves the old version; restart it manually to apply ${version}.`;
+    try {
+      running = await control.detect();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { state: 'manual', warning: `无法确认控制台运行状态，请检查并手动重启：${reason}` };
     }
-    if (running !== 'systemd') return '';
+    if (running === 'external') {
+      return { state: 'manual', message: `A running dashboard not managed by systemd still serves the old version; restart it manually to apply ${version}.` };
+    }
+    if (running !== 'systemd') return { state: 'installed' };
     progress('Refreshing dashboard service definition...');
     try {
       await control.refreshUnit();
       progress('Restarting dashboard service...');
       await control.restart();
-      return ' Dashboard service definition refreshed and restarted.';
+      return { state: 'installed', message: 'Dashboard service definition refreshed and restarted.' };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      return ` Dashboard refresh/restart failed: ${reason} Run "miobridge dashboard stop" and "miobridge dashboard start" manually.`;
+      return { state: 'manual', message: `Dashboard refresh/restart failed: ${reason} Run "miobridge dashboard stop" and "miobridge dashboard start" manually.` };
     }
   }
 

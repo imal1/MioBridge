@@ -114,6 +114,7 @@ export interface DashboardSubscriptionPort {
 // ── Composition ─────────────────────────────────────────────────────
 
 export interface DashboardServerDependencies {
+  readonly upgrade?: Pick<import('../../self/upgradeJobs.js').MainUpgradeJobs, 'get' | 'check' | 'start'>;
   readonly requestLogger?: import('@miobridge/core').CoreLogger;
   readonly dispose?: () => void;
   readonly core: DashboardCorePort;
