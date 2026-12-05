@@ -51,7 +51,7 @@ location / {
 }
 ```
 
-不要用 `root`/`alias` 直接托管前端目录，不要开启 `proxy_cache`，也不要单独拦截 `.html`/`.js`/`.css`；MioBridge 内置静态服务已为 HTML 返回防缓存响应头（含 `X-Accel-Expires: 0`），并为带内容哈希的静态资源返回 `immutable` 缓存头。公网地址变化即时生效；端口及底层网络超时配置按配置页的「需重启」提示处理。不要把 `127.0.0.1` 或内网地址发给外网客户端。
+不要用 `root`/`alias` 直接托管前端目录，不要开启 `proxy_cache`，也不要单独拦截 `.html`/`.js`/`.css`；MioBridge 内置静态服务已为 HTML 返回防缓存响应头（含 `X-Accel-Expires: 0`），并为带内容哈希的静态资源返回 `immutable` 缓存头。公网地址变化即时生效。修改端口或底层网络超时后，按 `miobridge config set` 的提示运行 `miobridge dashboard restart`。不要把 `127.0.0.1` 或内网地址发给外网客户端。
 
 若旧站点把 `directories.data_dir`（默认 `~/.config/miobridge/www`）直接作为静态根目录，升级前将 `/clash.yaml` 的请求转发给 Dashboard，使订阅令牌校验生效。撤下整个数据目录的静态映射，清除代理或 CDN 中缓存的旧文本订阅。通过公网域名确认 `/raw.txt` 和 `/subscription.txt` 均返回 404，再用 `miobridge subscription url` 打印的完整地址重新导入客户端。旧配置可以继续加载，`subscription.clash_filename` 的历史值会被忽略。
 

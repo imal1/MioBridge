@@ -18,7 +18,6 @@ const ExternalSources = lazy(() => import('./components/ExternalSources'));
 const TemplateEditorPage = lazy(() => import('./pages/template-editor'));
 const PolicyPage = lazy(() => import('./pages/policy'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
-const ConfigPage = lazy(() => import('./pages/config'));
 const NodesPage = lazy(() => import('./pages/nodes'));
 const LogsPage = lazy(() => import('./pages/logs'));
 const SubscriptionPage = lazy(() => import('./pages/subscription'));
@@ -69,7 +68,7 @@ function AnimatedRoutes() {
               <Route path="/manage/template" element={<TemplateEditorPage />} />
               <Route path="/manage/policy" element={<PolicyPage />} />
               <Route path="/manage/status" element={<Dashboard />} />
-              <Route path="/config" element={<ConfigPage />} />
+              <Route path="/config" element={<Navigate replace to="/manage" />} />
               <Route path="/nodes" element={<NodesPage />} />
               <Route path="/nodes/:nodeId" element={<NodesPage />} />
               <Route path="/logs" element={<LogsPage />} />

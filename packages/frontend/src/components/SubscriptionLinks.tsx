@@ -3,7 +3,6 @@ import { TextField } from '@/components/shared/EditorFields'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
 import qrcode from 'qrcode-generator'
 import { toast } from 'sonner'
 import { apiService } from '@/lib/api'
@@ -34,7 +33,7 @@ export function SubscriptionLinks({ available = true, updatedAt }: { available?:
       }}>复制订阅地址</OperationAction>
     </div>
     {session.isError && <p role="alert">{errorMessage(session.error)} <OperationAction variant="link" size="sm" onClick={() => void session.refetch()}>重试读取地址</OperationAction></p>}
-    {local && <p className="text-sm text-muted-foreground">当前地址可能仅在本机或局域网可用。<Link className="underline" to="/config">设置公网地址</Link></p>}
+    {local && <p className="text-sm text-muted-foreground">当前地址可能仅在本机或局域网可用。在主控服务器运行 <code className="break-words">miobridge config set app.public_base_url https://subscriptions.example.com</code>，将示例地址替换为客户端可访问的公网 HTTPS 地址。</p>}
     <FileActions key={url} updatedAt={updatedAt} url={url} downloadUrl={address('clash.yaml', true)} usable={usable} />
     {usable && <details><summary className="cursor-pointer text-sm font-semibold">客户端导入</summary>
       <div className="mt-2 flex flex-wrap gap-2">{clients.map(([client, prefix]) =>

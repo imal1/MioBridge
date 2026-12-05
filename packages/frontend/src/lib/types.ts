@@ -1,5 +1,6 @@
 // Browser-safe type definitions — no Node/server imports.
 // These types mirror the server-side shapes consumed by the SPA.
+import type { ExternalRefreshProgress, UntestedReason } from '@miobridge/core';
 
 /** Proxy kernel type */
 export const KERNEL_TYPES = ['sing-box', 'xray', 'v2ray'] as const;
@@ -178,7 +179,7 @@ export interface ComponentState {
 
 export interface ExternalCatalogLine {
   id: string; sourceId: string; sourceName: string; name: string; protocol: string;
-  health: 'reachable' | 'unreachable' | 'untested'; checkedAt: string | null;
+  health: 'reachable' | 'unreachable' | 'untested'; checkedAt: string | null; untestedReason?: UntestedReason;
 }
 
 export const sourceStatus = { pending: '尚未刷新', success: '刷新成功', cached: '刷新失败，已使用缓存', failed: '刷新失败', disabled: '已停用' } as const
@@ -186,6 +187,8 @@ export const sourceStatus = { pending: '尚未刷新', success: '刷新成功', 
 export interface SubscriptionSource {
   kind?: 'url' | 'paste';
   catalogUpdatedAt?: string;
+  catalogRefreshFailedAt?: string;
+  refreshProgress?: ExternalRefreshProgress;
   id: string;
   name: string;
   enabled: boolean;

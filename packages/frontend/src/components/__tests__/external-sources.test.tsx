@@ -97,6 +97,39 @@ describe('ExternalSources', () => {
     expect(remove).toHaveBeenCalledWith(source.id)
   })
 
+  it('polls a refresh already running in another request and loads its completed directory', async () => {
+    let current: SubscriptionSource = { ...source, refreshProgress: { phase: 'fetching' } }
+    vi.mocked(apiService.getSubscriptionSources).mockImplementation(async () => ok({ sources: [current] }))
+    vi.spyOn(apiService, 'getSubscriptionSourceLines').mockResolvedValue(ok({ lines: [] }))
+    renderWithClient(<ExternalSources />)
+    await screen.findByText('正在获取上游订阅')
+    expect((screen.getByRole('button', { name: '更新中…' }) as HTMLButtonElement).disabled).toBe(true)
+    click('查看线路')
+    await screen.findByText('目录内暂无线路。')
+    current = { ...source, refreshProgress: { phase: 'probing', completed: 2, total: 5 } }
+    await screen.findByText('正在检测线路，已处理 2 / 5 条', {}, { timeout: 2500 })
+    current = { ...source, status: 'success', catalogUpdatedAt: '2026-08-01T12:00:00Z' }
+    vi.mocked(apiService.getSubscriptionSourceLines).mockResolvedValue(ok({ lines: [{ id: 'line', name: '示例线路', sourceId: source.id,
+      sourceName: source.name, protocol: 'trojan', health: 'untested', checkedAt: null, untestedReason: 'missing-kernel' }] }))
+    await screen.findByText('示例线路', {}, { timeout: 2500 })
+    expect(screen.getByText(/主控未找到 Mihomo 内核/)).toBeDefined()
+    expect(screen.queryByText(/正在检测线路/)).toBeNull()
+    expect((screen.getByRole('button', { name: '更新' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('labels the retained directory after background collection succeeds and identifies a source without a catalog', async () => {
+    vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [
+      { ...source, status: 'success', catalogRefreshFailedAt: '2026-08-02T12:00:00Z', catalogUpdatedAt: '2026-08-01T12:00:00Z' },
+      { ...source, id: 's2', name: '首次刷新', status: 'failed' },
+    ] }))
+    renderWithClient(<ExternalSources />)
+    const cards = await screen.findAllByRole('listitem')
+    expect(within(cards[0]!).getByText(/当前沿用上次成功的线路目录/)).toBeDefined()
+    expect(within(cards[1]!).getByText('尚无成功保存的线路目录。')).toBeDefined()
+    expect(within(cards[1]!).queryByText(/沿用上次/)).toBeNull()
+    expect(within(cards[1]!).queryByText('未使用')).toBeNull()
+  })
+
   it('updates only the selected source without starting a generation job', async () => {
     const backup = { ...source, id: 's2', name: '第二个来源' }
     vi.mocked(apiService.getSubscriptionSources).mockResolvedValue(ok({ sources: [source, backup] }))

@@ -11,11 +11,11 @@ const pages = [
   ['/manage/status', '总览'],
   ['/nodes', '服务器'],
   ['/logs', '日志'],
-  ['/config', '配置'],
   ['/api-docs', 'API'],
 ] as const;
 
 const redirects = [
+  ['/config', '/manage', '管理'],
   ['/deploy', '/nodes?tab=deploy', '服务器'],
   ['/agents', '/nodes?tab=agent', '服务器'],
   ['/runtimes', '/nodes?tab=runtime', '服务器'],
@@ -41,6 +41,29 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
     });
   }
 
+  test('反代子路径下的旧配置书签返回同一前缀的管理页', async ({ page }) => {
+    const prefix = '/miobridge';
+    // 模拟反代转发：去除路径前缀，并告知 Dashboard 对外的挂载路径。
+    await page.route('**/miobridge/**', async route => {
+      const url = new URL(route.request().url());
+      url.pathname = url.pathname.slice(prefix.length);
+      const response = await route.fetch({ url: url.href, headers: { ...route.request().headers(), 'x-forwarded-prefix': prefix } });
+      await route.fulfill({ response });
+    });
+    await page.goto(prefix + '/config');
+    await expect(page).toHaveURL(prefix + '/manage');
+    await expect(page.getByRole('heading', { level: 1, name: '管理' })).toBeVisible();
+    await expect(page.locator('a[href$="/config"]')).toHaveCount(0);
+  });
+
+  test('订阅与帮助页为本机地址提供公网地址设置命令', async ({ page }) => {
+    for (const path of ['/subscription', '/help']) {
+      await page.goto(path);
+      await expect(page.getByText('miobridge config set app.public_base_url https://subscriptions.example.com', { exact: true })).toBeVisible();
+      await expect(page.locator('a[href$="/config"]')).toHaveCount(0);
+    }
+  });
+
   test('桌面侧栏在订阅与管理之间切换并标记当前页', async ({ page }) => {
     await page.goto('/subscription');
     const nav = page.getByRole('navigation', { name: '一级导航' });
@@ -48,7 +71,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
     await expect(nav.getByRole('link', { name: '订阅' })).toHaveAttribute('aria-current', 'page');
     const management = nav.getByRole('link', { name: '管理', exact: true });
     for (const [path, heading, advanced] of [
-      ['/nodes', '服务器', false], ['/config', '配置', false],
+      ['/nodes', '服务器', false],
       ['/logs', '日志', true], ['/api-docs', 'API', true], ['/manage/status', '总览', true],
     ] as const) {
       await management.click();
@@ -165,6 +188,11 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
     const deepLink = await request.get('/nodes');
     expect(deepLink.ok()).toBeTruthy();
     expect(deepLink.headers()['content-type']).toContain('text/html');
+
+    const favicon = await request.get('/favicon.svg');
+    expect(favicon.ok()).toBeTruthy();
+    expect(favicon.headers()['content-type']).toContain('image/svg+xml');
+    expect(await favicon.text()).toContain('<svg');
 
     const missingApi = await request.get('/api/not-a-real-route');
     expect(missingApi.status()).toBe(404);

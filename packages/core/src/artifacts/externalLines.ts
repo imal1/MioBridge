@@ -1,16 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isExternalInfoName } from './externalParser.js';
 import { MihomoAdapter, type ClashProxy } from '../kernels/mihomoAdapter.js';
 
 export type LineHealth = 'reachable' | 'unreachable' | 'untested';
+export type UntestedReason = 'not-run' | 'missing-kernel' | 'unsupported-config' | 'restricted-address' | 'dns-timeout' | 'probe-unavailable';
 export interface ExternalLine {
   id: string; sourceId: string; sourceName: string; name: string; protocol: string;
-  health: LineHealth; checkedAt: string | null;
+  health: LineHealth; checkedAt: string | null; untestedReason?: UntestedReason;
 }
 export interface StoredLine {
   id: string; proxy: ClashProxy; url?: string;
-  health: LineHealth; checkedAt: string | null;
+  health: LineHealth; checkedAt: string | null; untestedReason?: UntestedReason;
 }
-export type ExternalLineProbe = (entries: readonly Pick<StoredLine, 'id' | 'proxy'>[]) => Promise<ReadonlyMap<string, LineHealth>>;
+export type ExternalLineProbe = (entries: readonly Pick<StoredLine, 'id' | 'proxy'>[],
+  onLineFinished?: (id: string, untestedReason?: UntestedReason) => void) => Promise<ReadonlyMap<string, LineHealth>>;
 
 function connection(proxy: ClashProxy, includeCredentials: boolean): string {
   const { name, ...fields } = proxy;
@@ -34,7 +37,8 @@ export function lineCandidates(urls: readonly string[], proxies: readonly ClashP
     const proxy = MihomoAdapter.parseProxyUri(url);
     if (proxy) candidates.push({ url, proxy });
   }
-  return [...candidates, ...proxies.map(proxy => ({ proxy }))];
+  // Previously published fallback data can predate filtering during subscription parsing.
+  return [...candidates, ...proxies.map(proxy => ({ proxy }))].filter(({ proxy }) => !isExternalInfoName(proxy.name));
 }
 
 function byConnection<T extends Candidate>(items: readonly T[], includeCredentials: boolean) {
@@ -77,6 +81,6 @@ export function identifyLines(candidates: Candidate[], previous: readonly Stored
 export function reconcileLines(urls: string[], proxies: ClashProxy[], previous: readonly StoredLine[]): StoredLine[] {
   const unique = byConnection(lineCandidates(urls, proxies), true);
   return identifyLines([...unique.values()].map(entries => entries[0]!), previous).map(({ previous: old, ...candidate }) => ({
-    ...candidate, id: old?.id ?? randomUUID(), health: 'untested', checkedAt: null,
+    ...candidate, id: old?.id ?? randomUUID(), health: 'untested', checkedAt: null, untestedReason: 'not-run',
   }));
 }

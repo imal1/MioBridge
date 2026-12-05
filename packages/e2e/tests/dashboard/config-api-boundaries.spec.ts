@@ -1,13 +1,3 @@
-/**
- * Configuration and notification failure boundaries.
- *
- * The config page lost its import-preview textarea and its webhook test/history
- * controls in the redesign; only schema-driven editing, 校验草稿, 导出脱敏配置 and
- * 恢复 last-good remain. The behaviours those controls used to exercise are still
- * server behaviours, so the tests now drive the endpoints directly instead of
- * being deleted along with the buttons. Failure banners are plain text rather
- * than headings, which is why the assertions no longer ask for a heading role.
- */
 import type { APIRequestContext } from '@playwright/test';
 import { expect, test } from '../../fixtures/e2e.js';
 
@@ -27,18 +17,14 @@ async function effectiveConfig(request: APIRequestContext) {
 }
 
 test.describe('E16 · 配置失败边界', () => {
-  test('原子保存失败后后端 effective 不变，页面保留待恢复草稿', async ({ page, request, control }) => {
+  test('原子保存失败后生效配置不变', async ({ request, control }) => {
     const before = await effectiveConfig(request);
     await control({ configSaveFailure: true });
-    await page.goto('/config');
-    const port = page.getByLabel('app.port');
-    await port.fill('4401');
-    await page.getByRole('button', { name: '原子保存全部差异' }).click();
-
-    await expect(page.getByText('配置操作失败')).toBeVisible();
-    // The draft survives the failure, so the pending diff is still on offer.
-    await expect(page.getByText('1 个待保存差异')).toBeVisible();
-    await expect(port).toHaveValue('4401');
+    const response = await request.patch('/api/config', {
+      data: { changes: [{ path: 'app.port', value: 4401 }] },
+    });
+    expect(response.ok()).toBe(false);
+    expect((await response.json() as ErrorEnvelope).success).toBe(false);
     expect(await effectiveConfig(request)).toEqual(before);
   });
 });
@@ -57,33 +43,16 @@ test.describe('E17 · 配置导入与恢复边界', () => {
     expect(await effectiveConfig(request)).toEqual(before);
   });
 
-  test('取消恢复确认不会调用恢复接口或改变当前配置', async ({ page, request, snapshot }) => {
-    const changed = await request.patch('/api/config', {
-      data: { changes: [{ path: 'app.port', value: 4402 }] },
-    });
-    expect(changed.ok()).toBeTruthy();
-    await page.goto('/config');
-    await expect(page.getByLabel('app.port')).toHaveValue('4402');
-
-    await page.getByRole('button', { name: '恢复 last-good' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '取消' }).click();
-    await expect(page.getByLabel('app.port')).toHaveValue('4402');
-    const state = await snapshot();
-    expect(state.requests.filter(item => item.method === 'POST' && item.path === '/api/config/restore')).toEqual([]);
-  });
-
-  test('恢复失败不改变 effective 配置', async ({ page, request, control }) => {
+  test('恢复失败不改变 effective 配置', async ({ request, control }) => {
     const changed = await request.patch('/api/config', {
       data: { changes: [{ path: 'app.port', value: 4403 }] },
     });
     expect(changed.ok()).toBeTruthy();
     const before = await effectiveConfig(request);
     await control({ configRestoreFailure: true });
-    await page.goto('/config');
-    await page.getByRole('button', { name: '恢复 last-good' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '确认恢复' }).click();
-
-    await expect(page.getByText('配置操作失败')).toBeVisible();
+    const response = await request.post('/api/config/restore');
+    expect(response.ok()).toBe(false);
+    expect((await response.json() as ErrorEnvelope).success).toBe(false);
     expect(await effectiveConfig(request)).toEqual(before);
   });
 });

@@ -13,8 +13,8 @@
 | SSH 凭据失效 | 在服务器详情编辑 SSH 凭据，重新预检并安装主控公钥；确认主机指纹 |
 | 生成被阻止 | 查看订阅任务差异和缓存时间；排除采集故障后，手动确认强制发布 |
 | 没有代理来源 | 检查协议内核配置和监控范围；Agent 安装成功不代表已安装协议内核 |
-| 模板改动没生效 | 配置页查看生效模板；优先使用 `template.user.yaml` |
-| 配置改了没生效 | 配置页查看“需重启”字段；订阅策略统一来自 config.yaml，可用 `miobridge config show` 验证 |
+| 模板改动没生效 | 检查 `~/.config/miobridge/template.user.yaml`，存在时优先使用该模板 |
+| 配置改了没生效 | 运行 `miobridge config show` 核对配置值。如果 `miobridge config set` 提示需重启，运行 `miobridge dashboard restart` |
 | nodes.yaml 损坏 | 日志确认已读取 .bak；停止服务，备份损坏文件并恢复 .bak，再启动 |
 
 控制台日志位于 `~/.config/miobridge/logs/`；也可使用 `miobridge logs --lines 100`，或在日志页面按服务器、部署任务、订阅任务筛选。部署失败后先检查持久化任务错误，再重试，避免重复创建服务器档案。

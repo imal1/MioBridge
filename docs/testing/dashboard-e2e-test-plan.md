@@ -44,7 +44,7 @@ F0–F13 是可组合的逻辑数据档案：每例从 `baseline`（或 `empty`�
 
 | ID | 优先级 | 功能与步骤 | 成功断言 | 失败/边界断言 | 自动化位置 |
 |---|---|---|---|---|---|
-| E00 | P1 | 直达 11 路由、侧栏、主题、`/actions`、移动抽屉 | 唯一 H1、active nav、主题持久化、重定向正确 | API 404 不被 SPA fallback 吞掉；移动无溢出 | `shell-overview.spec.ts`, `responsive.spec.ts` |
+| E00 | P1 | 直达 11 路由、侧栏、主题、`/actions`、`/config` 旧书签（含反代子路径）、移动抽屉 | 唯一 H1、active nav、主题持久化、重定向正确 | API 404 不被 SPA fallback 吞掉；移动无溢出 | `shell-overview.spec.ts`, `responsive.spec.ts` |
 | E01 | P1 | 总览刷新、三档指标、四步导航 | readiness/产物/指标正确；24h/7d/30d 均请求 | 总览导航不产生写请求 | `shell-overview.spec.ts` |
 | E02 | P0 | 密码/私钥添加节点，先预检再保存 | 九项检查、host key、payload、仅建档 | 预检失败、重复主机、端口边界、表单保留 | `nodes-deploy.spec.ts` |
 | E03 | P0 | 搜索/筛选/编辑/启停/删除 | PATCH 后刷新；未部署可删除 | 已部署禁止直接删除；业务失败不伪成功；无 secret | `nodes-deploy.spec.ts` |
@@ -60,8 +60,8 @@ F0–F13 是可组合的逻辑数据档案：每例从 `baseline`（或 `empty`�
 | E13 | P1 | 临时转换 modal | 转换/复制/清空/关闭，且不写正式产物 | 空输入与非法内容 | `subscription-config-observability.spec.ts` |
 | E14 | P0 | 订阅健康检查与策略草稿 | 保存回填、dirty、产物/mihomo/任务状态 | 非法 cron/数值、PUT 失败保留草稿 | `subscription-config-observability.spec.ts` |
 | E15 | P1 | 四来源日志、组合过滤、自动刷新、复制/导出 | 查询参数、行数、文件名和内容 | 缺 node/task 阻断；读取失败保留旧结果 | `subscription-config-observability.spec.ts` |
-| E16 | P0 | schema 驱动配置、diff、校验、原子 PATCH | 一次 `changes[]`；restartRequired；放弃 | 校验/PATCH 失败不更新 effective | `subscription-config-observability.spec.ts`, `config-api-boundaries.spec.ts` |
-| E17 | P0 | 导入预览、脱敏导出、恢复 last-good | 导入只预览；导出无 secret；恢复刷新 | 非法 YAML、取消/恢复失败 | `subscription-config-observability.spec.ts`, `config-api-boundaries.spec.ts` |
+| E16 | P0 | 配置 API 校验、原子 PATCH | 一次提交 `changes[]` 后可读取生效值及重启标志 | 校验/PATCH 失败不更新 effective | `subscription-config-observability.spec.ts`, `config-api-boundaries.spec.ts` |
+| E17 | P0 | 导入预览、脱敏导出、恢复 last-good | 导入只预览；导出无 secret；恢复后读取原值 | 非法 YAML、恢复失败 | `subscription-config-observability.spec.ts`, `config-api-boundaries.spec.ts` |
 | E18 | P1 | webhook 测试和历史 | 200/500 状态、事件与时间持久化 | 未启用、网络失败、空历史 | `subscription-config-observability.spec.ts`, `config-api-boundaries.spec.ts` |
 | E19 | P1 | 动态 OpenAPI 展开/复制/打开 GET | 端点来自契约；写操作只复制不执行 | 契约失败/非法/空 paths 可恢复 | `subscription-config-observability.spec.ts`, `config-api-boundaries.spec.ts` |
 | E20 | P0 | 安全、HTTP、兼容 URL 和完整串行主 SOP | request-id/envelope/role；幂等；三兼容文件 | 1 MiB、JSON、404/405；普通响应不泄密 | `full-sop-journey.spec.ts`, contract specs |

@@ -26,7 +26,7 @@ miobridge doctor
 
 如果你已有提供明文节点链接、Base64 订阅或 Clash YAML 的上游 HTTP(S) 地址，打开「管理 → 外部订阅源 → 添加外部源」，填写名称和地址并保存。使用自有服务器时，打开「管理 → 服务器 → 添加服务器」，填写主机和 SSH 凭据。名称和地域标签可选。确认预检结果和指纹后，默认自动安装 Agent、检测协议内核、纳管并生成。没有协议内核时选择安装 sing-box/Xray/V2Ray；已有本机来源也可跳过添加远端。
 
-![管理入口](images/issue-56/after-manage-desktop.png)
+![添加服务器](images/quickstart-add-server.png)
 
 ## 4. 检查订阅生成
 
@@ -34,6 +34,12 @@ miobridge doctor
 
 ## 5. 导入客户端
 
-先在配置页设置 `app.public_base_url` 为可访问的公网 HTTPS 地址。在订阅页复制 `/clash.yaml` 地址、扫描二维码或用导入按钮添加到 Clash/mihomo 客户端，也可运行 `miobridge subscription url --qr`。新安装的链接包含独立订阅令牌，请不要公开分享。
+在主控服务器运行以下命令，将示例地址替换为客户端能访问的公网 HTTPS 地址。
+
+```sh
+miobridge config set app.public_base_url https://subscriptions.example.com
+```
+
+在订阅页复制 `/clash.yaml` 地址、扫描二维码或用导入按钮添加到 Clash/mihomo 客户端，也可运行 `miobridge subscription url --qr`。新安装的链接包含独立订阅令牌，请不要公开分享。
 
 后续问题见 [FAQ](FAQ.zh-CN.md)、[部署指南](DEPLOYMENT.md) 和 [故障排查](../TROUBLESHOOTING.zh-CN.md)。
