@@ -11,6 +11,17 @@ const unsupportedSsCipher = '不支持的 Shadowsocks 加密算法';
 const uriProtocols = ['ss', 'trojan', 'vless', 'vmess', 'hysteria2', 'tuic'] as const;
 type Protocol = typeof uriProtocols[number];
 
+// Match a complete account-status label and a value of the expected kind. Never rewrite the node name.
+const quotaMessage = /^(?:剩余流量|剩餘流量|流量剩余|流量剩餘|traffic left|traffic remaining|remaining traffic)(?:\s*[:：]\s*|\s+)\d+(?:\.\d+)?\s*(?:[kmgtp]i?)?b$/iu;
+const expiryMessage = /^(?:套餐到期(?:时间|時間)?|订阅到期(?:时间)?|訂閱到期(?:時間)?|到期时间|到期時間|过期时间|過期時間|expire date|expiry date|expires on|expires)(?:\s*[:：]\s*|\s+)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?|长期有效|長期有效|永久有效|不限期|never)$/iu;
+const resetMessage = /^(?:距离下次重置(?:剩余|还有)?|距離下次重置(?:剩餘|還有)?)\s*(?:[:：]\s*)?\d+\s*天$/u;
+
+export function isExternalInfoName(name: unknown): boolean {
+  if (typeof name !== 'string') return false;
+  const label = name.trim().replace(/^\[ss\]\s*/iu, '');
+  return quotaMessage.test(label) || expiryMessage.test(label) || resetMessage.test(label);
+}
+
 // Methods registered by Mihomo's sing-shadowsocks2 backend.
 const ssCiphers = new Set([
   'aes-128-ctr', 'aes-192-ctr', 'aes-256-ctr', 'aes-128-cfb', 'aes-192-cfb', 'aes-256-cfb',
@@ -173,8 +184,9 @@ function clashJson(value: unknown, type: string, depth = 0, parentOption = ''): 
   throw invalid;
 }
 
-function checkedClashProxy(input: unknown): ClashProxy {
+function checkedClashProxy(input: unknown): ClashProxy | null {
   if (!(input instanceof Map)) throw invalid;
+  if (isExternalInfoName(input.get('name'))) return null;
   const rawType = required(input.get('type'));
   const type = rawType === 'hy2' ? 'hysteria2' : rawType;
   if (!/^[a-z][a-z0-9-]*$/u.test(type) || specialOutbounds.has(type)) throw unsupportedProtocol;
@@ -232,11 +244,12 @@ export function normalizeExternalVmessTls(line: string, parsedBody?: Fields): st
   } catch { return line; } // The caller reports malformed links through its normal skip handling.
 }
 
-function checkedUri(line: string): string {
+function checkedUri(line: string): string | null {
   const type = protocol(line.split('://', 1)[0]);
   string(line);
   if (type === 'vmess') {
     const body = record(JSON.parse(base64(line.slice(8))));
+    if (isExternalInfoName(body.ps)) return null;
     onlyKeys(body, 'v ps add port id aid scy net type host path tls sni fp alpn insecure allowInsecure udp');
     if (body.type && body.type !== 'none') throw unsupported;
     if (body.tls && !['tls', 'none'].includes(string(body.tls))) throw unsupported;
@@ -254,6 +267,7 @@ function checkedUri(line: string): string {
       line = `ss://${Buffer.from(decoded.slice(0, at)).toString('base64url')}@${decoded.slice(at + 1)}${suffix}`;
     }
     const url = new URL(line);
+    if (isExternalInfoName(decodeURIComponent(url.hash.slice(1)))) return null;
     if (!url.username || url.port === '0' || (url.pathname && url.pathname !== '/')) throw invalid;
     if (url.password && !['tuic', 'ss', 'hysteria2'].includes(type)) throw unsupported;
     if (type === 'ss' && !url.password) base64(decodeURIComponent(url.username));
@@ -298,17 +312,22 @@ export function parseExternalSubscription(content: string): ParseResult {
   const clashProxies: ClashProxy[] = [];
   const counts = new Map<string, number>();
   const skip = (reason: string) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
-  const add = (collect: () => void) => {
-    try { collect(); }
-    catch (error) { skip(error === unsupportedProtocol || error === unsupported || error === unsupportedSsCipher ? error : invalid); }
+  const add = <T>(target: T[], parse: () => T | null) => {
+    try {
+      const node = parse();
+      if (node !== null) target.push(node);
+    } catch (error) { skip(error === unsupportedProtocol || error === unsupported || error === unsupportedSsCipher ? error : invalid); }
   };
   try {
     let input = content.trim();
     if (/^[\w+/=\s-]+$/.test(input)) input = base64(input.replace(/\s+/g, '')).trim();
     const lines = input.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
     const uriStart = /^[a-z][a-z\d+.-]*:\/\//i;
+    const collectUris = () => {
+      for (const line of lines) add(urls, () => checkedUri(line));
+    };
     if (lines.length && uriStart.test(lines[0]!)) {
-      for (const line of lines) add(() => urls.push(checkedUri(line)));
+      collectUris();
     } else {
       const doc = YAML.parseDocument(input, { prettyErrors: false, logLevel: 'silent', merge: true });
       if (doc.errors.length || doc.warnings.length) throw invalid;
@@ -316,9 +335,9 @@ export function parseExternalSubscription(content: string): ParseResult {
         const proxies = doc.contents.get('proxies', true);
         if (!YAML.isSeq(proxies)) throw invalid;
         if (!proxies.items.length) return { empty: true, urls, clashProxies, skipReasons: [] };
-        for (const proxy of proxies.toJS(doc, { mapAsMap: true, maxAliasCount: 50 })) add(() => clashProxies.push(checkedClashProxy(proxy)));
+        for (const proxy of proxies.toJS(doc, { mapAsMap: true, maxAliasCount: 50 })) add(clashProxies, () => checkedClashProxy(proxy));
       } else if (YAML.isScalar(doc.contents) && doc.contents.type === 'PLAIN' && lines.some(line => uriStart.test(line))) {
-        for (const line of lines) add(() => urls.push(checkedUri(line)));
+        collectUris();
       } else throw invalid;
     }
     if (!urls.length && !clashProxies.length && !counts.size) skip('订阅中没有代理节点');

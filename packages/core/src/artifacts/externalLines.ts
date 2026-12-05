@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isExternalInfoName } from './externalParser.js';
 import { MihomoAdapter, type ClashProxy } from '../kernels/mihomoAdapter.js';
 
 export type LineHealth = 'reachable' | 'unreachable' | 'untested';
@@ -34,7 +35,8 @@ export function lineCandidates(urls: readonly string[], proxies: readonly ClashP
     const proxy = MihomoAdapter.parseProxyUri(url);
     if (proxy) candidates.push({ url, proxy });
   }
-  return [...candidates, ...proxies.map(proxy => ({ proxy }))];
+  // Previously published fallback data can predate filtering during subscription parsing.
+  return [...candidates, ...proxies.map(proxy => ({ proxy }))].filter(({ proxy }) => !isExternalInfoName(proxy.name));
 }
 
 function byConnection<T extends Candidate>(items: readonly T[], includeCredentials: boolean) {
