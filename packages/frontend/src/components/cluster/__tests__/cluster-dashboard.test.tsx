@@ -1,16 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('@/lib/api', () => ({ apiService: {
   getStatus: vi.fn().mockResolvedValue({}), getClusterStatus: vi.fn().mockResolvedValue({ success: true, data: null }),
-  getConfigSchema: vi.fn().mockResolvedValue({ success: true, data: { fields: [] } }),
-  getEffectiveConfig: vi.fn().mockResolvedValue({ success: true, data: { config: {}, path: '' } }),
   getMetrics: vi.fn().mockResolvedValue({ success: true, data: { snapshot: {}, history: [], summary: {} } }),
-  getConfigs: vi.fn().mockResolvedValue([]), getFrontendConfig: vi.fn().mockResolvedValue({ success: true, data: {} }),
-  validateConfig: vi.fn().mockResolvedValue({ success: true }), updateConfigs: vi.fn().mockResolvedValue({ success: true, data: { count: 1 } }),
 } }))
 
 function renderWithClient(ui: React.ReactElement) {
@@ -41,14 +37,5 @@ describe('Cluster Dashboard Page', () => {
     // 重设计头部动作：添加服务器 → /nodes，生成订阅 → /subscription。
     expect(screen.getByRole('link', { name: /添加服务器/ })).toBeDefined()
     expect(screen.getByRole('link', { name: /生成订阅/ })).toBeDefined()
-  })
-
-  it('manages structured config drafts without runtime capability cards', async () => {
-    const ConfigPage = (await import('@/pages/config')).default
-    renderWithClient(<ConfigPage initialConfigs={['default']} frontendConfig={{}} initialError={null} />)
-    expect(screen.queryByRole('tab', { name: '运行能力' })).toBeNull()
-    fireEvent.change(screen.getByLabelText('protocols.sing_box_configs'), { target: { value: 'default, vless-reality' } })
-    expect(screen.getByText(/待保存差异/)).toBeDefined()
-    expect(screen.getByText(/vless-reality/)).toBeDefined()
   })
 })

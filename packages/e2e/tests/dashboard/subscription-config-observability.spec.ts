@@ -790,64 +790,35 @@ test.describe('E15 · 四来源日志', () => {
   });
 });
 
-test.describe('E16 · Schema 配置草稿与原子保存', () => {
-  test('多类型字段形成差异，经完整校验后单次原子保存并提示重启', async ({ page, snapshot }) => {
-    await page.goto('/config');
-    await expect(page.getByRole('heading', { level: 1, name: '配置' })).toBeVisible();
-    await page.getByLabel('app.port').fill('4317');
-    await page.getByLabel('app.log_level').selectOption('debug');
-    await page.getByRole('tab', { name: '订阅', exact: true }).click();
-    await page.getByLabel('subscription.enabled').check();
-    await page.getByLabel('subscription.retry_delays_minutes').fill('2, 10, 30');
-    await expect(page.getByText('4 个待保存差异')).toBeVisible();
-
-    const validated = page.waitForResponse(response =>
-      response.url().endsWith('/api/config/validate') && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '校验草稿' }).click();
-    expect((await validated).ok()).toBeTruthy();
-    await expect(page.getByText('当前草稿已通过完整 schema 校验')).toBeVisible();
-
-    const saved = page.waitForResponse(response =>
-      response.url().endsWith('/api/config') && response.request().method() === 'PATCH');
-    await page.getByRole('button', { name: '原子保存全部差异' }).click();
-    expect((await saved).ok()).toBeTruthy();
-    await expect(page.getByText('存在待重启字段')).toBeVisible();
-
-    const writes = requests(await snapshot(), 'PATCH', '/api/config');
-    expect(writes).toHaveLength(1);
-    const body = writes[0]?.body as { changes?: Array<{ path: string; value: unknown }> } | undefined;
-    expect(body?.changes).toEqual(expect.arrayContaining([
-      { path: 'app.port', value: 4317 },
-      { path: 'app.log_level', value: 'debug' },
-      { path: 'subscription.enabled', value: true },
-      { path: 'subscription.retry_delays_minutes', value: [2, 10, 30] },
-    ]));
+test.describe('E16 · 配置 API 校验与原子保存', () => {
+  test('校验多类型字段并一次保存，返回重启标志及生效值', async ({ request }) => {
+    const config = { app: { port: 4317, log_level: 'debug' }, subscription: { enabled: true, retry_delays_minutes: [2, 10, 30] } };
+    const validated = await request.post('/api/config/validate', { data: config });
+    expect(validated.ok()).toBeTruthy();
+    expect((await validated.json()).data.valid).toBe(true);
+    const saved = await request.patch('/api/config', { data: { changes: [
+      { path: 'app.port', value: config.app.port },
+      { path: 'app.log_level', value: config.app.log_level },
+      { path: 'subscription.enabled', value: config.subscription.enabled },
+      { path: 'subscription.retry_delays_minutes', value: config.subscription.retry_delays_minutes },
+    ] } });
+    expect(saved.ok()).toBeTruthy();
+    expect((await saved.json()).data.restartRequired).toBe(true);
+    const effective = await request.get('/api/config/effective');
+    expect((await effective.json()).data.config).toMatchObject(config);
   });
 
-  test('放弃草稿不写后端；校验和保存失败均保持差异', async ({ page, control, snapshot }) => {
-    await page.goto('/config');
-    const port = page.getByLabel('app.port');
-    const original = await port.inputValue();
-    await port.fill('4318');
-    await page.getByRole('button', { name: '放弃草稿' }).click();
-    await expect(port).toHaveValue(original);
-    expect(requests(await snapshot(), 'PATCH', '/api/config')).toEqual([]);
-
-    await control({ configValidationFailure: true });
-    await port.fill('4319');
-    await page.getByRole('button', { name: '校验草稿' }).click();
-    await expect(page.getByText('配置操作失败')).toBeVisible();
-    await expect(page.getByText('1 个待保存差异')).toBeVisible();
-
-    await control({ configValidationFailure: false, configSaveFailure: true });
-    await page.getByRole('button', { name: '原子保存全部差异' }).click();
-    await expect(page.getByText('配置操作失败')).toBeVisible();
-    await expect(page.getByText('1 个待保存差异')).toBeVisible();
+  test('校验非法端口返回字段错误并保留生效配置', async ({ request }) => {
+    const before = await request.get('/api/config/effective');
+    const validation = await request.post('/api/config/validate', { data: { app: { port: 65536 } } });
+    expect(validation.status()).toBe(422);
+    expect((await validation.json()).data).toMatchObject({ valid: false, issues: [{ path: 'app.port' }] });
+    const after = await request.get('/api/config/effective');
+    expect((await after.json()).data.config).toEqual((await before.json()).data.config);
   });
 });
 
 test.describe('E17 · 配置导入、导出与恢复', () => {
-  // 导入预览的入口已从配置页移除，但服务端契约还在，覆盖降到 API 层而不是删掉。
   test('导入预览只报告差异，不改变生效配置', async ({ request }) => {
     const before = await (await request.get('/api/config/effective')).json() as { data: { config: unknown } };
     const preview = await request.post('/api/config/import/preview', {
@@ -865,33 +836,26 @@ test.describe('E17 · 配置导入、导出与恢复', () => {
     expect(after.data.config).toEqual(before.data.config);
   });
 
-  test('导出内容脱敏且不会改变生效配置', async ({ page }) => {
-    await page.goto('/config');
-    const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('link', { name: '导出脱敏配置' }).click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toBe('miobridge-config.yaml');
-    const source = await downloadText(download);
+  test('导出脱敏的 YAML 附件', async ({ request }) => {
+    const response = await request.get('/api/config/export');
+    expect(response.ok()).toBeTruthy();
+    expect(response.headers()['content-disposition']).toContain('filename="miobridge-config.yaml"');
+    const source = await response.text();
     expect(source).toContain('<redacted>');
     expect(source).not.toMatch(/e2e-password|e2e-private-key|credentialRef/);
     expect(source).not.toMatch(/password:\s+(?!<redacted>)/);
   });
 
-  test('确认后恢复 last-good 并刷新生效值', async ({ page }) => {
-    await page.goto('/config');
-    const port = page.getByLabel('app.port');
-    const original = await port.inputValue();
-    await port.fill('4320');
-    await page.getByRole('button', { name: '原子保存全部差异' }).click();
-    // 等「生效」而不是等输入框：输入框从打字那一刻就是 4320，保存后的重新拉取可能还在飞，
-    // 那时点恢复，两次拉取会抢先后，恢复值会被旧响应盖掉。
-    await expect(page.getByRole('group').filter({ has: port }))
-      .toContainText('生效：4320');
-
-    await page.getByRole('button', { name: '恢复 last-good' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '确认恢复' }).click();
-    await expect(page.getByText('已恢复 last-good 配置')).toBeVisible();
-    await expect(port).toHaveValue(original);
+  test('恢复 last-good 后可读取原生效值', async ({ request }) => {
+    const before = await request.get('/api/config/effective');
+    const saved = await request.patch('/api/config', { data: { path: 'app.port', value: 4320 } });
+    expect(saved.ok()).toBeTruthy();
+    const changed = await request.get('/api/config/effective');
+    expect((await changed.json()).data.config.app.port).toBe(4320);
+    const restored = await request.post('/api/config/restore');
+    expect(restored.ok()).toBeTruthy();
+    const after = await request.get('/api/config/effective');
+    expect((await after.json()).data.config).toEqual((await before.json()).data.config);
   });
 });
 

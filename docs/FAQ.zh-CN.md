@@ -22,7 +22,7 @@
 
 ### 怎样自定义规则？
 
-将模板复制为 `~/.config/miobridge/template.user.yaml` 后修改；存在时优先使用，配置页显示生效路径。升级保留已有模板，新官方版本写入 `template.yaml.new`，可自行对比合并。输出文件名固定为 `clash.yaml`。
+将模板复制为 `~/.config/miobridge/template.user.yaml` 后修改。MioBridge 优先使用该文件。升级保留已有模板，新官方版本写入 `template.yaml.new`，可自行对比合并。输出文件名固定为 `clash.yaml`。
 
 ### 怎样迁移和备份？
 
