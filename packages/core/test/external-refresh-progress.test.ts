@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { deferred } from './helpers/deferred.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -15,8 +16,8 @@ async function store() {
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 it('isolates overlapping refreshes of the same source by token, including late probe completions', async () => {
-  const oldProbe = Promise.withResolvers<void>();
-  const newFetch = Promise.withResolvers<string>();
+  const oldProbe = deferred<void>();
+  const newFetch = deferred<string>();
   const fetch = vi.fn(async () => line).mockResolvedValueOnce(line).mockImplementationOnce(() => newFetch.promise);
   const service = new ExternalSourceService(await store(), fetch, undefined, async (entries, finished) => {
     await oldProbe.promise;
@@ -49,7 +50,7 @@ it('keeps the failed directory attempt distinct from newer background cache and 
   const first = (await service.refresh(id))!;
   const publication = await service.collect();
   await service.publishIfActive([], async () => {}, publication.reads);
-  const upstream = Promise.withResolvers<string>();
+  const upstream = deferred<string>();
   fetch.mockImplementationOnce(() => upstream.promise);
   const manual = service.refresh(id);
   await vi.waitFor(async () => expect((await service.list())[0]?.refreshProgress?.phase).toBe('fetching'));

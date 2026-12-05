@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { deferred } from '../../../core/test/helpers/deferred.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -8,8 +9,8 @@ import { createNodeDashboardDependencies } from '../../src/dashboard/server/node
 
 it('serves live, redacted progress while the authenticated refresh request is still pending', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mio-progress-api-'));
-  const fetchGate = Promise.withResolvers<string>();
-  const probeGate = Promise.withResolvers<void>();
+  const fetchGate = deferred<string>();
+  const probeGate = deferred<void>();
   const fetch = vi.fn(() => fetchGate.promise);
   const composition = createNodeCore({ env: { MIOBRIDGE_CONFIG_DIR: root, PATH: '' }, fetchExternalSubscription: fetch,
     probeExternalLines: async ([first, second], finished) => {

@@ -5,7 +5,7 @@ export type NavIcon = 'overview' | 'subscription' | 'nodes' | 'logs' | 'api'
 export interface NavItem { href: string; icon: NavIcon; label: string; badge?: string }
 
 // 重设计导航：主区三项 + 系统区两项。部署/Agent/运行时并入「服务器」详情标签页，
-// 衍生输出并入「总览」，订阅状态并入「订阅」。旧路由在 App.tsx 里 302 到新锚点。
+// 衍生输出并入「总览」，订阅状态并入「订阅」。旧路由由 App.tsx 跳转到对应页面。
 export const NAV_MAIN: NavItem[] = [
   { href: '/', icon: 'overview', label: '总览' },
   { href: '/nodes', icon: 'nodes', label: '服务器' },
