@@ -66,14 +66,16 @@ test.describe('E10 · 订阅预检与正式生成', () => {
   test('预检通过后创建持久化任务，携带幂等键并进入任务历史', async ({ page, snapshot }) => {
     const jobsBefore = (await snapshot()).subscriptionJobs?.length ?? 0;
     await page.goto('/manage/jobs');
-    await expect(page.getByRole('heading', { level: 1, name: '订阅生成' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: '订阅任务' })).toBeVisible();
     await expect(page.getByText('生成前检查通过')).toBeVisible();
 
     const created = page.waitForResponse(response =>
       response.url().endsWith('/api/subscription-jobs') && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '创建生成任务' }).click();
-    expect((await created).status()).toBe(202);
-    await expect(page.getByText('订阅任务已持久化并进入队列')).toBeVisible();
+    await page.getByRole('banner').getByRole('button', { name: '生成订阅' }).click();
+    const response = await created;
+    expect(response.status()).toBe(202);
+    const jobId = (await response.json()).data.jobId;
+    await expect(page.getByRole('banner').getByRole('link', { name: /查看进度|日志/ })).toHaveAttribute('href', '/logs?source=subscription&task=' + jobId);
 
     await expect.poll(async () => (await snapshot()).subscriptionJobs?.length ?? 0).toBeGreaterThan(jobsBefore);
     const state = await snapshot();
@@ -86,11 +88,9 @@ test.describe('E10 · 订阅预检与正式生成', () => {
     await control({ subscriptionReady: false });
     await page.goto('/manage/jobs');
     await expect(page.getByText('生成被阻断')).toBeVisible();
-    // 创建入口在被阻断时会把原因写进按钮标签，所以这里按当前状态的标签定位。
-    await expect(page.getByRole('button', { name: '预检未通过' })).toBeDisabled();
+    await expect(page.getByRole('main').getByRole('button', { name: '生成订阅' })).toHaveCount(0);
 
-    // 预检不再是手动按钮，页面自动重复执行（轮询间隔 30s，超过单个用例的超时，
-    // 这里用重新加载复现同一条路径）；重复预检既不能解除阻断，也不能创建任务。
+    // 重新加载再次预检，检查历史页不会自动创建任务。
     await page.reload();
     await expect.poll(
       async () => exactRequests(await snapshot(), 'POST', '/api/subscription-jobs/preflight').length,
@@ -99,14 +99,16 @@ test.describe('E10 · 订阅预检与正式生成', () => {
     expect(exactRequests(await snapshot(), 'POST', '/api/subscription-jobs')).toEqual([]);
   });
 
-  test('预检请求失败时创建入口保持禁用', async ({ page, control }) => {
+  test('历史页预检故障不妨碍顶栏单独请求正式生成', async ({ page, control }) => {
     await control({ subscriptionPreflightFailure: true });
     const preflight = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/subscription-jobs/preflight'
       && response.request().method() === 'POST');
     await page.goto('/manage/jobs');
     expect((await preflight).status()).toBe(503);
-    await expect(page.getByRole('button', { name: '预检失败' })).toBeDisabled();
+    const created = page.waitForResponse(r => r.url().endsWith('/api/subscription-jobs') && r.request().method() === 'POST');
+    await page.getByRole('banner').getByRole('button', { name: '生成订阅' }).click();
+    expect((await created).status()).toBe(202);
   });
 
   test('预检请求失败应说明原因', async ({ page, control }) => {
@@ -124,12 +126,10 @@ test.describe('E10 · 订阅预检与正式生成', () => {
     const created = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/subscription-jobs'
       && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '创建生成任务' }).click();
+    await page.getByRole('banner').getByRole('button', { name: '生成订阅' }).click();
     expect((await created).status()).toBe(503);
-    await expect(page.getByText('订阅任务失败')).toBeVisible();
-    // 页内告警与 toast 会同时呈现同一条服务端原因，取首个即可。
-    await expect(page.getByText('fixture subscription start failure').first()).toBeVisible();
-    await expect(page.getByText('订阅生成未启动')).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('alert')).toContainText('fixture subscription start failure');
+    await expect(page.getByRole('banner').getByRole('button', { name: '生成订阅' })).toBeEnabled();
     expect((await snapshot()).subscriptionJobs?.length ?? 0).toBe(before);
   });
 
@@ -138,7 +138,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
     const created = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/subscription-jobs'
       && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '创建生成任务' }).click();
+    await page.getByRole('banner').getByRole('button', { name: '生成订阅' }).click();
     const body = await (await created).json() as { data: { jobId: string } };
 
     const events = await page.evaluate(async eventUrl => new Promise<Array<{
@@ -196,7 +196,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
   test('已有活动任务时禁用重复创建并建立 SSE 进度连接', async ({ page, control, snapshot }) => {
     await control({ subscriptionJobStatus: 'running' });
     await page.goto('/manage/jobs');
-    await expect(page.getByRole('button', { name: '生成任务执行中' })).toBeDisabled();
+    await expect(page.getByRole('banner').getByRole('button', { name: '生成中…' })).toBeDisabled();
 
     await expect.poll(async () => {
       const state = await snapshot();

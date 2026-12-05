@@ -4,9 +4,9 @@ Create a checksum-covered CLI and Agent release after all gates pass.
 
 ## Steps
 
-1. Read the current version from CHANGELOG.md:
+1. Read the target version from the root package manifest and verify that the workspace versions and compiled CLI/Agent fallbacks agree:
    ```bash
-   head -20 CHANGELOG.md | grep -E '^## \[?[0-9]' | head -1
+   bun -p "require('./package.json').version"
    ```
 
 2. Confirm that `main` is clean, pushed, and has successful `ci.yml` and
@@ -14,8 +14,9 @@ Create a checksum-covered CLI and Agent release after all gates pass.
 
 3. Create and push the tag:
    ```bash
-   git tag -a <version> -m "Release <version>"
-   git push origin <version>
+   release_version=$(bun -p "require('./package.json').version")
+   git tag -a "v$release_version" -m "Release v$release_version"
+   git push origin "v$release_version"
    ```
 
 4. The tag push triggers release.yml. Watch the release build:
@@ -25,7 +26,7 @@ Create a checksum-covered CLI and Agent release after all gates pass.
    ```
 
 5. After the release build succeeds, verify both CLI archives, both compressed
-   Agent binaries, and `SHA256SUMS` are available on the GitHub Releases page.
+   Agent binaries, `install-agent.sh`, and `SHA256SUMS` are available on the GitHub Releases page.
 
 6. Run `scripts/install.sh --version <version> --skip-setup` on a clean Linux
    host or rely on the successful release workflow installer/systemd gates.

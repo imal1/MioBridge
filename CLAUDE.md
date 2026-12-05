@@ -1,45 +1,23 @@
 # CLAUDE.md
 
-Read `AGENTS.md` for the current project rules. This file is intentionally a
-thin pointer so assistant sessions do not load duplicate context.
+For runtime boundaries, regression contracts and workspace commands, read the [project rules](AGENTS.md).
 
-Roadmap: `.claude/roadmap/README.md`.
+## Agent skills
 
-<!-- code-review-graph MCP tools -->
-## MCP Tools: code-review-graph
+Clarify domain language and decisions first. For multi-session changes, record the spec and its dependent tickets in the tracker, implement unblocked tickets against their acceptance criteria, then review the change against the spec. Triage incoming reports before scheduling them.
 
-**IMPORTANT: This project has a knowledge graph. ALWAYS use the
-code-review-graph MCP tools BEFORE using Grep/Glob/Read to explore
-the codebase.** The graph is faster, cheaper (fewer tokens), and gives
-you structural context (callers, dependents, test coverage) that file
-scanning cannot.
+### Issue tracker
 
-### When to use graph tools FIRST
+Track specs, defects, and implementation tickets in imal1/MioBridge. See the [GitHub Issues conventions](docs/agents/issue-tracker.md).
 
-- **Exploring code**: `semantic_search_nodes` or `query_graph` instead of Grep
-- **Understanding impact**: `get_impact_radius` instead of manually tracing imports
-- **Code review**: `detect_changes` + `get_review_context` instead of reading entire files
-- **Finding relationships**: `query_graph` with callers_of/callees_of/imports_of/tests_for
-- **Architecture questions**: `get_architecture_overview` + `list_communities`
+### Triage labels
 
-Fall back to Grep/Glob/Read **only** when the graph doesn't cover what you need.
+When triaging an issue, use the [five project labels](docs/agents/triage-labels.md).
 
-### Key Tools
+### Domain docs
 
-| Tool | Use when |
-| ------ | ---------- |
-| `detect_changes` | Reviewing code changes — gives risk-scored analysis |
-| `get_review_context` | Need source snippets for review — token-efficient |
-| `get_impact_radius` | Understanding blast radius of a change |
-| `get_affected_flows` | Finding which execution paths are impacted |
-| `query_graph` | Tracing callers, callees, imports, tests, dependencies |
-| `semantic_search_nodes` | Finding functions/classes by name or keyword |
-| `get_architecture_overview` | Understanding high-level codebase structure |
-| `refactor_tool` | Planning renames, finding dead code |
+Use the shared glossary when naming domain concepts and consult relevant ADRs before changing behavior. See the [domain documentation conventions](docs/agents/domain.md).
 
-### Workflow
+## Code navigation
 
-1. The graph auto-updates on file changes (via hooks).
-2. Use `detect_changes` for code review.
-3. Use `get_affected_flows` to understand impact.
-4. Use `query_graph` pattern="tests_for" to check coverage.
+When the configured code-review graph is available, start code exploration with semantic search or a caller query. For a review, use change detection and impact analysis before reading the affected files. Follow the existing workflows for [exploration](.claude/skills/explore-codebase/skill.md), [diagnosis](.claude/skills/debug-issue/skill.md), [refactoring](.claude/skills/refactor-safely/skill.md), or [review](.claude/skills/review-changes/skill.md). Read source directly when the graph has insufficient coverage.

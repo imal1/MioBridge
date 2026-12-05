@@ -1,1 +1,1 @@
-See `AGENTS.md` for all project rules, architecture conventions, commands, and response style.
+Follow the [project rules](../AGENTS.md) and the [Matt workflow](../CLAUDE.md#agent-skills).

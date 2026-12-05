@@ -61,8 +61,9 @@ it('authenticates source CRUD and publishes a mixed subscription through the rea
     expect(clash['proxy-groups'][0].proxies).toEqual(names);
     expect((await app.inject({ url, headers })).body).not.toContain('feed-secret');
     feed.mockResolvedValueOnce(first);
-    await expect(core.updateSubscription()).rejects.toThrow('发布已阻止');
-    expect(await artifact()).toBe(published);
+    const reduced = await core.updateSubscription();
+    expect(reduced).toMatchObject({ success: true, nodesCount: 2, warnings: expect.arrayContaining([expect.stringContaining('突降阈值')]) });
+    expect(YAML.parse(await artifact()).proxies.map((p: { name: string }) => p.name)).toEqual(names.slice(0, 2));
     const beforeDisable = await core.preflightSubscription();
     expect((await app.inject({ method: 'PATCH', url: `${url}/${id}`, headers, payload: { enabled: false } })).json().data.source.status).toBe('disabled');
     expect((await core.updateSubscription({ snapshot: beforeDisable.snapshot! })).nodesCount).toBe(1);
@@ -191,4 +192,38 @@ it('preserves saved group membership and overrides when an explicit refresh is o
     expect(await core.externalSources.confirmedRemovedLineIds()).toEqual([]);
     expect(await readFile(userPath, 'utf8')).toEqual(saved);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('keeps selected lines across endpoint moves and reports the actual published count when some or all disappear', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-selected-lines-'));
+  const links = Array.from({ length: 6 }, (_, i) => `trojan://fixture-key@node${i}.example:443#Line${i}`);
+  const fetch = vi.fn(async () => links.join('\n'));
+  const composition = createNodeCore({ env: { MIOBRIDGE_CONFIG_DIR: root, PATH: '' }, fetchExternalSubscription: fetch,
+    probeExternalLines: async lines => new Map(lines.map(line => [line.id, 'untested'])),
+    local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
+    remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) } });
+  const { core, paths } = composition;
+  const jobs = new SubscriptionJobService(composition);
+  try {
+    await writeFile(paths.templateFile, 'proxy-groups: [{name: Select, type: select, proxies: [__MIOBRIDGE_NODES__]}]\nrules: ["MATCH,Select"]\n');
+    const source = await core.externalSources.create({ name: 'feed', url: 'https://feed.example/sub' });
+    const catalog = await core.externalSources.refresh(source.id);
+    const { draft } = await core.templateEditor.read();
+    await core.templateEditor.save({ ...draft, overrides: Object.fromEntries(catalog!.lines.map(line => [line.id, true])) });
+    const moved = links.map((url, i) => i < 2 ? url : url.replace('.example:443', '.new.example:8443'));
+    for (const count of [6, 2, 0]) {
+      fetch.mockResolvedValue(count ? moved.slice(0, count).join('\n') : 'proxies: []');
+      const { jobId } = await jobs.start();
+      const job = await vi.waitFor(async () => {
+        const job = await jobs.get(jobId);
+        expect(job?.step).toBe('done');
+        return job!;
+      });
+      expect(job).toMatchObject({ nodesGenerated: count, clashGenerated: true, status: count === 6 ? expect.stringMatching(/^(partial|succeeded)$/) : 'partial' });
+      const artifact = YAML.parse(await readFile(join(paths.dataDir, 'clash.yaml'), 'utf8'));
+      expect(artifact.proxies).toHaveLength(count);
+      if (count === 6) expect(artifact.proxies[2]).toMatchObject({ server: 'node2.new.example', port: 8443 });
+      else expect(job.warnings.join(' ')).toContain(`已选 6 条线路，本次匹配 ${count} 条`);
+    }
+  } finally { jobs.close(); await rm(root, { recursive: true, force: true }); }
 });

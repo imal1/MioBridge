@@ -100,6 +100,12 @@ export interface PublicationOptions {
   onProgress?: (step: 'collect' | 'convert' | 'validate' | 'publish' | 'backup') => Promise<void>;
 }
 
+function canPublishEmpty(plan: Awaited<ReturnType<TemplateEditor['publication']>> | undefined,
+  reads: readonly ExternalRead[], errors: readonly string[]) {
+  return !!plan && (plan.knownCandidates > 0 || reads.some(read => read.freshUrls !== undefined) ||
+    (errors.length === 0 && plan.removedIds.size > 0));
+}
+
 export class ArtifactService {
   private readonly now: () => Date;
   constructor(private readonly options: ArtifactServiceOptions) { this.now = options.now ?? (() => new Date()); }
@@ -136,7 +142,7 @@ export class ArtifactService {
     const plan = await this.options.templateEditor?.publication(candidates);
     const blockingErrors = plan ? [] : mergeErrors;
     const count = plan?.sources.length ?? sources.length;
-    const intentionalEmpty = plan && (plan.knownCandidates > 0 || (plan.removedIds.size > 0 && !warnings.length));
+    const intentionalEmpty = canPublishEmpty(plan, external?.reads ?? [], warnings);
     if (!count && !intentionalEmpty) blockingErrors.push('零个可读代理来源');
     return {
       snapshot: { sources, errors: warnings, ...(this.options.templateEditor || enabled.length ? { candidates } : {}), ...(external && enabled.length ? { externalReads: external.reads } : {}), externalSources },
@@ -145,7 +151,7 @@ export class ArtifactService {
       ready: blockingErrors.length === 0,
       sourcesTotal: collected.length + enabled.length,
       nodesEstimated: count,
-      warnings,
+      warnings: plan?.selectionWarning ? [...warnings, plan.selectionWarning] : warnings,
       blockingErrors,
     };
   }
@@ -214,10 +220,13 @@ export class ArtifactService {
       added: names(sources.filter(source => !previousIdentities.has(identity(source))), mixed),
       removed: names(previous.filter(source => !currentIdentities.has(identity(source))), previouslyMixed),
     };
-    if (!input.force && sources.length < previous.length * (1 - (this.options.policy?.().nodeDropPercent ?? 30) / 100)) {
-      throw new PublicationBlockedError(diff, previous.length, sources.length);
+    if (sources.length === 0 && !canPublishEmpty(plan, reads, warnings)) throw new Error(`没有找到有效的代理URL。来源错误: ${warnings.join('; ') || '无可用节点源'}`);
+
+    if (plan?.selectionWarning) warnings.push(plan.selectionWarning);
+    const dropPercent = this.options.policy?.().nodeDropPercent ?? 30;
+    if (sources.length < previous.length * (1 - dropPercent / 100)) {
+      warnings.push(`代理节点从 ${previous.length} 降至 ${sources.length}，超过 ${dropPercent}% 突降阈值`);
     }
-    if (sources.length === 0 && !(plan && (plan.knownCandidates > 0 || (plan.removedIds.size > 0 && !warnings.length)))) throw new Error(`没有找到有效的代理URL。来源错误: ${warnings.join('; ') || '无可用节点源'}`);
 
     await this.ensureDirectories();
     await input.onProgress?.('convert');

@@ -8,6 +8,8 @@ MioBridge is a TypeScript subscription converter. The primary self-hosted runtim
 is the compiled Linux CLI under `packages/cli/`; `packages/frontend/` is the Vite
 dashboard, and `packages/core/` owns framework-independent behavior.
 
+Follow the [Matt workflow](CLAUDE.md#agent-skills) for terminology, ADRs, specs, and issue triage. Operators use the [project manual](README.md).
+
 ## Architecture Rules
 
 - Framework-independent backend logic lives in `packages/core`; expose it through
@@ -68,15 +70,11 @@ Use the existing Botanical Garden design tokens from
 `packages/frontend/src/styles/globals.css`. Avoid hard-coded colors and Tailwind gray
 palette classes in components; prefer CSS variables and existing UI patterns.
 
-## Memory
+## Regression contracts
 
-Update `.Codex/memory/` only when the change matches its topic:
-
-- bug fix: prepend to `.Codex/memory/bug-fixes.md`
-- architecture/tech decision: append to `.Codex/memory/project-architecture.md`
-- CI/CD change: update `.Codex/memory/ci-cd-pipeline.md`
-- deployment flow change: update `.Codex/memory/deployment-flow.md`
-- config convention change: update `.Codex/memory/config-patterns.md`
-- coding/lint convention change: update `.Codex/memory/coding-conventions.md`
-
-Keep memory entries short. Add new files to `.Codex/memory/MEMORY.md`.
+- Cache raw Agent sources. Apply the current node's region and proxy settings when collecting the result, including in-flight, memory and offline cache hits. The CLI and browser fixtures share the node proxy validator.
+- Persist config and state with atomic writes and process-safe locks. Preserve last-good nodes and the published subscription when collection or conversion fails. Replacing or disabling an upstream invalidates in-flight work for its previous revision.
+- Keep deployment jobs scoped to the node, component and deployment ID. A retried job reuses the node record. Treat service receipts as the authority for repair or migration, and retain the SSH credential reference separately from the node profile.
+- Keep cluster management writes with their owning workflow. Restore task progress after refresh and expose failures through the task log. Route frontend requests through the shared API client.
+- Run browser tests on loopback with isolated state and reports. Exercise real CLI HTTP routes with deterministic substitutes for remote operations. Run Dashboard E2E when explicitly requested.
+- When hand-compiling the Linux CLI, preserve the packaging script's `--external cpu-features` flag. It lets SSH use its built-in fallback on hosts without the optional native addon.

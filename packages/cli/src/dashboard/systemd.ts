@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { get } from 'node:http';
 import { createServer } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -37,7 +37,8 @@ export interface SystemdAdapters {
   writeAtomic(path: string, content: string): Promise<void>;
   remove(path: string): Promise<void>;
   isPortAvailable(host: string, port: number): Promise<boolean>;
-  waitForReady(host: string, port: number): Promise<boolean>;
+  managedDashboard(pid: number, configDir: string): Promise<{ host: string; port: number; version: string } | undefined>;
+  waitForReady(host: string, port: number, expectedVersion?: string): Promise<boolean>;
   confirmEnableLinger(username: string): Promise<boolean>;
 }
 
@@ -121,7 +122,7 @@ export class DashboardSystemdService {
     return { ...base, state: 'stopped', active: false, enabled: enabled.exitCode === 0, linger, message: `Dashboard is stopped. Logs: ${this.journalCommand()}` };
   }
 
-  async start(): Promise<DashboardDaemonStatus> {
+  async start(expectedVersion?: string): Promise<DashboardDaemonStatus> {
     let current = await this.status();
     if (current.state === 'unsupported') throw new Error(current.message);
     if (current.state === 'broken') {
@@ -130,7 +131,10 @@ export class DashboardSystemdService {
       current = await this.status();
       if (current.state === 'broken') throw new Error(current.message);
     }
-    if (current.active) return current;
+    if (current.active) {
+      if (expectedVersion) await this.reconcileVersion(expectedVersion);
+      return current;
+    }
     const { host, port } = this.daemonOptions();
     if (!(await this.adapters.isPortAvailable(host, port))) throw new Error(`Dashboard port ${port} is already occupied. Stop the conflicting process or choose another port.`);
     try {
@@ -150,7 +154,7 @@ export class DashboardSystemdService {
       const result = await this.adapters.run('systemctl', args);
       if (result.exitCode !== 0) throw new Error(`systemctl ${args.slice(1).join(' ')} failed: ${output(result) || 'unknown error'}`);
     }
-    if (!(await this.adapters.waitForReady(host, port))) {
+    if (!(await this.adapters.waitForReady(host, port, expectedVersion))) {
       throw new Error(`Dashboard service did not become ready at http://${host}:${port}/health. Inspect logs with: ${this.journalCommand()}`);
     }
     const result = await this.status();
@@ -170,12 +174,25 @@ export class DashboardSystemdService {
     if (result.exitCode !== 0) throw new Error(`Could not reload dashboard unit: ${output(result) || 'systemctl failed'}`);
   }
 
-  /** 原地重启已在运行的服务，不改变 enable 状态。 */
-  async restart(): Promise<void> {
-    const result = await this.adapters.run('systemctl', ['--user', 'restart', DASHBOARD_UNIT_NAME]);
+  async reconcileVersion(version: string): Promise<boolean> {
+    if (this.adapters.platform !== 'linux') return false;
+    const main = await this.adapters.run('systemctl', ['--user', 'show', '--property=MainPID', '--value', DASHBOARD_UNIT_NAME]);
+    const pid = Number(main.stdout.trim());
+    if (main.exitCode !== 0 || !Number.isSafeInteger(pid) || pid <= 0) return false;
+    const running = await this.adapters.managedDashboard(pid, this.paths.baseDir);
+    if (!running || running.version === version) return false;
+    await this.restartService('try-restart', running, version);
+    return true;
+  }
+
+  restart(expectedVersion?: string): Promise<void> {
+    return this.restartService('restart', this.daemonOptions(), expectedVersion);
+  }
+
+  private async restartService(action: 'restart' | 'try-restart', { host, port }: Required<DashboardDaemonOptions>, expectedVersion?: string): Promise<void> {
+    const result = await this.adapters.run('systemctl', ['--user', action, DASHBOARD_UNIT_NAME]);
     if (result.exitCode !== 0) throw new Error(`Could not restart dashboard: ${output(result) || 'systemctl failed'}`);
-    const { host, port } = this.daemonOptions();
-    if (!(await this.adapters.waitForReady(host, port))) {
+    if (!(await this.adapters.waitForReady(host, port, expectedVersion))) {
       throw new Error(`Dashboard service did not become ready at http://${host}:${port}/health. Inspect logs with: ${this.journalCommand()}`);
     }
   }
@@ -232,20 +249,29 @@ export function createNodeSystemdAdapters(options: { readonly env?: NodeJS.Proce
         server.listen(port, host, () => server.close(() => resolve(true)));
       });
     },
-    async waitForReady(host, port) {
-      const requestHost = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
+    async managedDashboard(pid, configDir) {
+      try {
+        const [args, environ, ownerGroup, callerGroup] = await Promise.all([
+          readFile(`/proc/${pid}/cmdline`, 'utf8'), readFile(`/proc/${pid}/environ`, 'utf8'),
+          readFile(`/proc/${pid}/cgroup`, 'utf8'), readFile('/proc/self/cgroup', 'utf8'),
+        ]);
+        const [executable, command, mode] = args.split('\0');
+        const variables = environ.split('\0');
+        if (!executable || command !== 'dashboard' || mode !== 'foreground' || ownerGroup === callerGroup ||
+            await realpath(executable) !== await realpath(process.execPath) ||
+            !variables.includes(`MIOBRIDGE_CONFIG_DIR=${configDir}`)) return undefined;
+        const host = variables.find(v => v.startsWith('MIOBRIDGE_DASHBOARD_HOST='))?.slice('MIOBRIDGE_DASHBOARD_HOST='.length);
+        const port = Number(variables.find(v => v.startsWith('MIOBRIDGE_DASHBOARD_PORT='))?.slice('MIOBRIDGE_DASHBOARD_PORT='.length));
+        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+        const version = await dashboardHealth(host, port);
+        return version ? { host, port, version } : undefined;
+      } catch { return undefined; }
+    },
+    async waitForReady(host, port, expectedVersion) {
       const deadline = Date.now() + 5_000;
       do {
-        const ready = await new Promise<boolean>(resolve => {
-          const probe = request({ host: requestHost, port, path: '/health', method: 'GET' }, response => {
-            response.resume();
-            resolve(response.statusCode === 200);
-          });
-          probe.setTimeout(500, () => probe.destroy());
-          probe.once('error', () => resolve(false));
-          probe.end();
-        });
-        if (ready) return true;
+        const version = await dashboardHealth(host, port);
+        if (version && (!expectedVersion || version === expectedVersion)) return true;
         await delay(50);
       } while (Date.now() < deadline);
       return false;
@@ -259,4 +285,23 @@ export function createNodeSystemdAdapters(options: { readonly env?: NodeJS.Proce
       return new Promise(resolve => input.once('data', value => resolve(String(value).trim().toLowerCase() === 'y' || String(value).trim().toLowerCase() === 'yes')));
     },
   };
+}
+
+function dashboardHealth(host: string, port: number): Promise<string | undefined> {
+  const address = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
+  return new Promise(resolve => {
+    const probe = get({ host: address, port, path: '/health', signal: AbortSignal.timeout(1500) }, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { body += chunk; if (body.length > 16_384) probe.destroy(new Error('Invalid health response')); });
+      response.once('error', () => resolve(undefined));
+      response.once('end', () => {
+        try {
+          const result = JSON.parse(body);
+          resolve(response.statusCode === 200 && result?.status === 'healthy' && typeof result.version === 'string' ? result.version : undefined);
+        } catch { resolve(undefined); }
+      });
+    });
+    probe.once('error', () => resolve(undefined));
+  });
 }

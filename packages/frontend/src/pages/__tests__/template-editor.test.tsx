@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiService } from '@/lib/api'
 import { renderWithClient } from '@/test/renderWithClient'
+import AppLayout from '@/components/layout/AppLayout'
 import TemplateEditorPage from '@/pages/template-editor'
 
 const ok = <T,>(data: T) => ({ success: true, data, timestamp: '' })
@@ -118,19 +119,27 @@ it('规则包可直接查看原规则，修改匹配目标时保留单条例外�
   })))
 })
 
-it('保存失败保留手动修改，保存成功且未返回任务编号时提示核对任务', async () => {
+it('跨页生成会先保存草稿，保存失败可以修正重试，缺少任务编号时提示核对', async () => {
   vi.spyOn(apiService, 'readTemplate').mockResolvedValue(ok(view))
+  vi.spyOn(apiService, 'getMainUpgrade').mockResolvedValue({ currentVersion: '2.1.6', task: null })
+  vi.spyOn(apiService, 'getSubscriptionJobs').mockResolvedValue(ok({ jobs: [] }))
   const save = vi.spyOn(apiService, 'saveTemplate').mockRejectedValueOnce(new Error('模板未通过校验')).mockResolvedValue(ok({ ...view, origin: 'user' }))
   const job = vi.spyOn(apiService, 'startSubscriptionJob').mockResolvedValue(ok({ jobId: '' }))
-  renderWithClient(<MemoryRouter><TemplateEditorPage /></MemoryRouter>)
+  renderWithClient(<MemoryRouter initialEntries={['/manage/template']}><AppLayout><Routes>
+    <Route path="/manage/template" element={<><TemplateEditorPage /><Link to="/nodes">离开模板页</Link></>} />
+    <Route path="/nodes" element={<Link to="/manage/template">返回模板编辑器</Link>} />
+  </Routes></AppLayout></MemoryRouter>)
   fireEvent.click(await screen.findByRole('checkbox', { name: /东京.*trojan/ }))
-  fireEvent.click(screen.getByRole('button', { name: '保存并更新订阅' }))
+  fireEvent.click(screen.getByRole('link', { name: '离开模板页' }))
+  fireEvent.click(screen.getByRole('button', { name: '生成订阅' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('模板未通过校验')
-  expect(screen.getByText('有未保存的修改')).toBeVisible()
   expect(job).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '保存并更新订阅' }))
+  fireEvent.click(screen.getByRole('link', { name: '返回模板编辑器' }))
+  expect(await screen.findByText(/有未保存的修改/)).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: /东京.*trojan/ })).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: '生成订阅' }))
   await waitFor(() => expect(job).toHaveBeenCalledOnce())
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ overrides: { second: true } }))
   expect(await screen.findByRole('alert')).toHaveTextContent('未能确认订阅生成任务，请查看任务历史。')
-  expect(screen.getByRole('status')).toHaveTextContent('模板已保存。')
+  expect(screen.queryByText(/有未保存的修改/)).toBeNull()
 })

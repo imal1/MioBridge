@@ -3,6 +3,7 @@
 set -euo pipefail
 
 CLI_BINARY="${1:?usage: e2e-cli-systemd.sh /path/to/miobridge}"
+PREVIOUS_CLI="${2:?missing previous-version fixture binary}"
 TEST_USER="${MIOBRIDGE_E2E_USER:-miobridge-e2e}"
 TEST_HOME="/home/$TEST_USER"
 TEST_PORT="${MIOBRIDGE_E2E_PORT:-3000}"
@@ -92,6 +93,47 @@ done
 run_as_user "$TEST_HOME/.local/bin/miobridge" dashboard status --json > /tmp/status-reconnect.json
 grep -q '"state":"running"' /tmp/status-reconnect.json || fail "service not discoverable after reconnect"
 grep -q '"linger":true' /tmp/status-reconnect.json || fail "status did not report linger"
+
+# Simulate a previous installer/CLI replacing the executable while its old API
+# still serves requests. Exercise both recovery commands and the legacy Agent
+# failure callback against the real user manager, without contacting GitHub.
+live_cli="$TEST_HOME/.local/bin/miobridge"
+new_version="$("$CLI_BINARY" --version)"
+old_version="$("$PREVIOUS_CLI" --version)"
+test "$old_version" != "$new_version" || fail "fixture versions must differ"
+health_version() {
+  curl -fsS "$base_url/health" | node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version'
+}
+main_pid() { run_as_user systemctl --user show --property=MainPID --value miobridge-dashboard.service; }
+replace_cli() {
+  install -m 0755 -o "$TEST_USER" -g "$TEST_USER" "$1" "$live_cli.next"
+  mv -f "$live_cli.next" "$live_cli"
+}
+for operation in start upgrade legacy-agent-failure; do
+  # Each scenario deliberately restarts the same unit twice within its rate-limit window.
+  run_as_user systemctl --user reset-failed miobridge-dashboard.service
+  replace_cli "$PREVIOUS_CLI"
+  run_as_user systemctl --user restart miobridge-dashboard.service
+  wait_for 20 curl -fsS "$base_url/health" >/dev/null
+  test "$(health_version)" = "$old_version" || fail "expected an old live Dashboard"
+  previous_pid="$(main_pid)"
+  replace_cli "$CLI_BINARY"
+  run_as_user env MIOBRIDGE_CONFIG_DIR="$TEST_HOME/unrelated" MIOBRIDGE_VERSION="$new_version" "$live_cli" upgrade
+  test "$(main_pid)" = "$previous_pid" || fail "changed another installation's Dashboard"
+  case "$operation" in
+    start) run_as_user "$live_cli" dashboard start ;;
+    upgrade) run_as_user env MIOBRIDGE_VERSION="$new_version" "$live_cli" upgrade ;;
+    legacy-agent-failure)
+      # This fixture has no local Agent/node registration.
+      if run_as_user "$live_cli" nodes upgrade-local; then fail "expected a local Agent error"; fi ;;
+  esac
+  test "$(health_version)" = "$new_version" || fail "$operation left the old API running"
+  current_pid="$(main_pid)"
+  test "$current_pid" != "$previous_pid" || fail "$operation did not switch executables"
+  run_as_user env MIOBRIDGE_VERSION="$new_version" "$live_cli" upgrade
+  run_as_user "$live_cli" dashboard start
+  test "$(main_pid)" = "$current_pid" || fail "restarted an up-to-date Dashboard"
+done
 run_as_user "$TEST_HOME/.local/bin/miobridge" dashboard stop
 run_as_user "$TEST_HOME/.local/bin/miobridge" dashboard stop
 run_as_user "$TEST_HOME/.local/bin/miobridge" dashboard status --json > /tmp/status-stopped.json

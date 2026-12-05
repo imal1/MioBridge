@@ -6,7 +6,7 @@ const pages = [
   ['/manage', '管理'],
   ['/sources', '外部订阅源'],
   ['/help', '开始使用 MioBridge'],
-  ['/manage/jobs', '订阅生成'],
+  ['/manage/jobs', '订阅任务'],
   ['/manage/policy', '定时策略'],
   ['/manage/status', '总览'],
   ['/nodes', '服务器'],
@@ -21,7 +21,7 @@ const redirects = [
   ['/runtimes', '/nodes?tab=runtime', '服务器'],
   ['/outputs', '/', '订阅'],
   ['/subscription-status', '/subscription', '订阅'],
-  ['/actions', '/manage/jobs', '订阅生成'],
+  ['/actions', '/manage/jobs', '订阅任务'],
 ] as const;
 
 test.describe('E00–E01 · 全局壳层与总览', () => {
@@ -158,7 +158,7 @@ test.describe('E00–E01 · 全局壳层与总览', () => {
   test('总览页头导航只做上下文跳转，不产生写请求', async ({ page, snapshot }) => {
     const workflow = [
       ['添加服务器', '/nodes', '服务器'],
-      ['生成订阅', '/subscription', '订阅'],
+      ['订阅状态', '/subscription', '订阅'],
     ] as const;
 
     for (const [label, href, heading] of workflow) {

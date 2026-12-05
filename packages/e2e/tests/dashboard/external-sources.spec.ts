@@ -55,8 +55,8 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '主来源' }) });
     await expect(card).toContainText('尚未刷新');
 
-    await expect(page.getByRole('button', { name: '生成订阅' })).toHaveCount(0);
-    await card.getByRole('button', { name: '更新', exact: true }).click();
+    await expect(page.getByRole('main').getByRole('button', { name: '生成订阅' })).toHaveCount(0);
+    await card.getByRole('button', { name: '刷新线路', exact: true }).click();
     await expect(card.getByText(/主控线路检测/)).toBeVisible();
     await expect(card).toContainText('连通');
     expect((await page.request.get(`${origin}/clash.yaml`)).status()).toBe(404);
@@ -75,12 +75,13 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     await expect(pasted).toHaveCount(0);
 
     async function generateAndRead(expected: string[]) {
-      await page.getByRole('navigation', { name: '一级导航' }).getByRole('link', { name: '订阅', exact: true }).click();
       const submitted = page.waitForResponse(response => response.url().endsWith('/api/subscription-jobs') && response.request().method() === 'POST');
-      await page.getByRole('button', { name: '生成订阅', exact: true }).click();
+      await page.getByRole('banner').getByRole('button', { name: '生成订阅', exact: true }).click();
       const result = await (await submitted).json();
       expect(result.data?.jobId).toBeTruthy();
       await expect.poll(async () => (await (await page.request.get(`${origin}/api/subscription-jobs/${result.data.jobId}`)).json()).data?.status).toMatch(/^(succeeded|partial)$/);
+      await expect(page).toHaveURL(origin + '/sources');
+      await page.getByRole('navigation', { name: '一级导航' }).getByRole('link', { name: '订阅', exact: true }).click();
       await expect(page.getByRole('status').filter({ hasText: '最近任务' })).toContainText(`${expected.length} 个节点`);
       await expect(page.getByRole('heading', { name: '订阅可用' })).toBeVisible();
       const response = await page.request.get(`${origin}/clash.yaml`);
@@ -112,7 +113,7 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     } finally { await mobile.close(); }
 
     primary = node('recovered');
-    await card.getByRole('button', { name: '更新', exact: true }).click();
+    await card.getByRole('button', { name: '刷新线路', exact: true }).click();
     await expect(card.getByText('recovered', { exact: true })).toBeVisible();
     await generateAndRead(['local', 'recovered', 'backup']);
     await expect(card).toContainText('刷新成功');

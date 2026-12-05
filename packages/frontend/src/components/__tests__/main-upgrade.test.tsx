@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppLayout from '@/components/layout/AppLayout'
-import { apiService, type MainUpgradeStatus } from '@/lib/api'
+import { ApiError, apiService, type MainUpgradeStatus } from '@/lib/api'
 import { renderWithClient } from '@/test/renderWithClient'
 
 const oldVersion = '2.1.4'
@@ -49,6 +49,25 @@ describe('主控升级弹框', () => {
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false))
     fireEvent.click(confirm)
     await waitFor(() => expect(vi.mocked(apiService.startMainUpgrade).mock.calls).toEqual([[newVersion]]))
+  })
+
+  it('读取升级接口返回 404 时显示旧状态接口的版本及恢复办法，并支持重新检查', async () => {
+    vi.mocked(apiService.getMainUpgrade).mockRejectedValue(new ApiError(404, 'Not Found'))
+    const getStatus = vi.spyOn(apiService, 'getStatus').mockResolvedValue({
+      version: oldVersion, clashExists: true, mihomoAvailable: true, uptime: 10,
+    })
+    renderLayout()
+    fireEvent.click(await within(screen.getByRole('banner')).findByRole('button', { name: /MioBridge v2\.1\.4/ }))
+    const dialog = within(await screen.findByRole('dialog', { name: '主控升级' }))
+    expect(await dialog.findByText(`当前运行版本：v${oldVersion}`)).toBeDefined()
+    expect(dialog.getByRole('alert').textContent).toContain('miobridge upgrade')
+    expect(dialog.queryByText(/正在读取主控版本/)).toBeNull()
+    expect(getStatus).toHaveBeenCalled()
+    expect(apiService.checkMainUpgrade).not.toHaveBeenCalled()
+    vi.mocked(apiService.getMainUpgrade).mockResolvedValue({ currentVersion: newVersion, task: null })
+    fireEvent.click(dialog.getByRole('button', { name: '重新检查' }))
+    expect(await dialog.findByText('当前已是最新版本')).toBeDefined()
+    expect(dialog.queryByRole('alert')).toBeNull()
   })
 
   it('显示版本检查失败原因，允许重新检查到已是最新', async () => {

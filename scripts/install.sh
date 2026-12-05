@@ -113,6 +113,8 @@ fi
 chmod 0755 "$tmp/extract/miobridge"
 
 binary="$INSTALL_DIR/miobridge"
+existing_install=0
+[ ! -f "$binary" ] || existing_install=1
 metadata="$INSTALL_DIR/.miobridge-cli-version"
 dashboard="$CONFIG_DIR/dist/dashboard"
 template="$CONFIG_DIR/template.yaml"
@@ -158,6 +160,12 @@ else
   mv -f "$template_candidate" "$template"
 fi
 echo "Template installed at $template"
+if [ "$existing_install" -eq 1 ] && [ "$RUN_START" -eq 1 ] && [ "$RUN_SETUP" -eq 1 ]; then
+  # All release files are in place. Reconcile an active old user service even
+  # if the optional local Agent setup below fails. The pinned CLI is already
+  # installed, so this does not fetch a release or start a stopped Dashboard.
+  MIOBRIDGE_CONFIG_DIR="$CONFIG_DIR" MIOBRIDGE_VERSION="$VERSION" "$binary" upgrade
+fi
 if [ "$RUN_SETUP" -eq 1 ]; then
   echo "Installing required runtime dependencies through the CLI..."
   if [ "$LOCAL_NODE" -eq 1 ]; then local_node_flag="--local-node"; else local_node_flag="--no-local-node"; fi

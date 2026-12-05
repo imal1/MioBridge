@@ -29,7 +29,7 @@ export default function WelcomeGuide({ visible = true, reopen = false }: { visib
       <li>检查本机：<OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('mihomo')}>准备 mihomo</OperationAction> <OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('agent')}>准备本机 Agent</OperationAction></li>
       <li>准备协议内核：已有 sing-box、Xray 或 V2Ray（233boy 脚本）可直接纳管；没有时可 <OperationAction variant="outline" size="sm" disabled={busy} onClick={() => void install('sing-box')}>安装 sing-box</OperationAction>，也可跳过本机。</li>
       <li><Link to="/nodes">添加子服务器（可选）</Link>：填写 SSH 连接，确认指纹后自动安装 Agent 并识别协议内核。</li>
-      <li><Link to="/subscription">前往订阅页生成订阅</Link></li>
+      <li><Link to="/subscription">查看订阅状态</Link></li>
       <li>复制订阅地址或扫描二维码，在客户端导入。</li>
     </ol>
     {progress && <p role="status">{progress}</p>}{error && <OperationNotice variant="destructive">{error}</OperationNotice>}

@@ -103,7 +103,7 @@ describe('ExternalSources', () => {
     vi.spyOn(apiService, 'getSubscriptionSourceLines').mockResolvedValue(ok({ lines: [] }))
     renderWithClient(<ExternalSources />)
     await screen.findByText('正在获取上游订阅')
-    expect((screen.getByRole('button', { name: '更新中…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '刷新中…' }) as HTMLButtonElement).disabled).toBe(true)
     click('查看线路')
     await screen.findByText('目录内暂无线路。')
     current = { ...source, refreshProgress: { phase: 'probing', completed: 2, total: 5 } }
@@ -114,7 +114,7 @@ describe('ExternalSources', () => {
     await screen.findByText('示例线路', {}, { timeout: 2500 })
     expect(screen.getByText(/主控未找到 Mihomo 内核/)).toBeDefined()
     expect(screen.queryByText(/正在检测线路/)).toBeNull()
-    expect((screen.getByRole('button', { name: '更新' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: '刷新线路' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('labels the retained directory after background collection succeeds and identifies a source without a catalog', async () => {
@@ -142,7 +142,7 @@ describe('ExternalSources', () => {
     const generate = vi.spyOn(apiService, 'startSubscriptionJob')
     renderWithClient(<ExternalSources />)
     const cards = await screen.findAllByRole('listitem')
-    fireEvent.click(within(cards[1]!).getByRole('button', { name: '更新' }))
+    fireEvent.click(within(cards[1]!).getByRole('button', { name: '刷新线路' }))
     await within(cards[1]!).findByText('刷新成功')
     expect(within(cards[0]!).getByText('尚未刷新')).toBeDefined()
     expect(refresh.mock.calls).toEqual([[backup.id]])

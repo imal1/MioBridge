@@ -181,7 +181,7 @@ async function externalFixture() {
   return { open, fetch, managed, convert, feed, files };
 }
 
-it('protects the published count across URL rotation and rejects a forced stale snapshot', async () => {
+it('rejects a stale snapshot across URL rotation and warns when publishing the remaining managed source', async () => {
   const { open, fetch, files } = await externalFixture();
   const { artifacts, external } = open();
   const { id } = await external.create({ name: 'feed', url: 'https://feed.example/first' });
@@ -190,11 +190,12 @@ it('protects the published count across URL rotation and rejects a forced stale 
   const stale = await artifacts.preflight();
   await external.update(id, { url: 'https://feed.example/second' });
   fetch.mockRejectedValue(new Error('upstream timeout'));
-  await expect(artifacts.updateSubscription()).rejects.toMatchObject({ previous: 5, current: 1 });
   await expect(artifacts.updateSubscription({ force: true, snapshot: stale.snapshot! })).rejects.toThrow('来源已变更');
   expect(await files()).toEqual(before);
-  expect((await artifacts.updateSubscription({ force: true })).nodesCount).toBe(1);
-  expect((await artifacts.updateSubscription()).nodesCount).toBe(1);
+  const reduced = await artifacts.updateSubscription();
+  expect(reduced.nodesCount).toBe(1);
+  expect(reduced.warnings).toContain('代理节点从 5 降至 1，超过 30% 突降阈值');
+  expect(YAML.parse(await files()).proxies).toHaveLength(1);
 });
 
 it('recovers the last publication from revision-only metadata and keeps its baseline on a URL edit', async () => {
@@ -216,7 +217,9 @@ it('recovers the last publication from revision-only metadata and keeps its base
   await open().artifacts.updateSubscription({ snapshot: recovered.snapshot! });
   expect(await files()).toBe(before);
   await external.update(id, { url: 'https://feed.example/rotated' });
-  await expect(artifacts.updateSubscription()).rejects.toMatchObject({ previous: 5, current: 1 });
+  const reduced = await artifacts.updateSubscription();
+  expect(reduced.nodesCount).toBe(1);
+  expect(reduced.warnings).toContain('代理节点从 5 降至 1，超过 30% 突降阈值');
   await external.remove(id);
   expect((await artifacts.updateSubscription()).nodesCount).toBe(1);
 });
@@ -236,7 +239,7 @@ it('rejects a revision change during conversion even if every external link was 
   expect((await external.collect()).sources).toEqual([]);
 });
 
-it.each(['drop', 'conversion'] as const)('uses the accepted feed after %s rejection, restart and timeout', async reason => {
+it('uses the accepted feed after conversion rejection, restart and timeout', async () => {
   const { open, files, fetch, convert, feed } = await externalFixture();
   const { artifacts, external } = open();
   await external.create({ name: 'feed', url: 'https://feed.example/subscription' });
@@ -244,10 +247,10 @@ it.each(['drop', 'conversion'] as const)('uses the accepted feed after %s reject
   const before = await files();
   const acceptedAt = (await external.list())[0]!.lastSuccessAt;
   expect(acceptedAt).toBeTruthy();
-  fetch.mockResolvedValue(reason === 'drop' ? feed.split('\n')[0]! : feed.replaceAll('feed', 'changed'));
-  if (reason === 'conversion') convert.mockRejectedValueOnce(new Error('invalid Clash'));
+  fetch.mockResolvedValue(feed.replaceAll('feed', 'changed'));
+  convert.mockRejectedValueOnce(new Error('invalid Clash'));
   const preflight = await artifacts.preflight();
-  await expect(artifacts.updateSubscription({ snapshot: preflight.snapshot! })).rejects.toThrow(reason === 'drop' ? '发布已阻止' : '校验失败');
+  await expect(artifacts.updateSubscription({ snapshot: preflight.snapshot! })).rejects.toThrow('校验失败');
   expect(await files()).toEqual(before);
   fetch.mockRejectedValue(new Error('upstream timeout'));
   const restarted = open();

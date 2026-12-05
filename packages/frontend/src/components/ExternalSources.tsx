@@ -59,7 +59,7 @@ function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boole
   const failed = source.catalogRefreshFailedAt || source.status === 'failed' || source.status === 'cached' || refresh.isError
   return <div className="space-y-2">
     <div className="flex flex-wrap gap-2">
-      <OperationAction size="sm" variant="outline" disabled={!source.enabled || busy} pending={refreshing} onClick={() => refresh.mutate()}><RefreshCw />{refreshing ? '更新中…' : '更新'}</OperationAction>
+      <OperationAction size="sm" variant="outline" disabled={!source.enabled || busy} pending={refreshing} onClick={() => refresh.mutate()}><RefreshCw />{refreshing ? '刷新中…' : '刷新线路'}</OperationAction>
       <OperationAction size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起线路' : '查看线路'}</OperationAction>
     </div>
     {refreshing && <p role="status" className="text-sm">{!progress ? '正在等待刷新结果' : progress.phase === 'probing'
@@ -142,7 +142,7 @@ export default function ExternalSources() {
 
   return <section aria-label="外部订阅源" className="min-w-0 space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-bold">外部订阅源</h1><p className="text-sm text-muted-foreground">接入节点链接、Base64 订阅或 Clash YAML。点击来源卡片的「更新」可获取该源的线路并检测连通性。</p></div>
+      <div><h1 className="text-2xl font-bold">外部订阅源</h1><p className="text-sm text-muted-foreground">接入节点链接、Base64 订阅或 Clash YAML。点击来源卡片的「刷新线路」可获取该源的线路并检测连通性。</p></div>
       <div className="flex flex-wrap gap-2">
       <OperationAction size="sm" variant="outline" disabled={busy} onClick={event => open({ kind: 'create', paste: true }, event.currentTarget)}>粘贴节点链接</OperationAction>
       <OperationAction ref={addButton} size="sm" disabled={busy} onClick={event => open({ kind: 'create' }, event.currentTarget)}><Plus />添加外部源</OperationAction>

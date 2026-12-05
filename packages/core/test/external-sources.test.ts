@@ -285,3 +285,15 @@ it('persists pasted links, rejects invalid replacements, and keeps deleted IDs a
   expect(await state.get('external-subscriptions/sources.json')).not.toMatch(/paste-secret|second-secret/);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it('keeps endpoint moves separate from an ambiguous name or a simultaneous credential replacement', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mio-line-moves-')); roots.push(root);
+  const state = new FileStateStore(createRuntimePaths({ env: { MIOBRIDGE_CONFIG_DIR: root } }));
+  let feed = ['trojan://k@one.example:443#Same', 'trojan://k@two.example:443#Same', 'trojan://k@three.example:443#Unique'].join('\n');
+  const external = new ExternalSourceService(state, async () => feed);
+  const source = await external.create({ name: 'feed', url: upstream });
+  const original = await external.refresh(source.id);
+  feed = ['trojan://k@one.example:443#Same', 'trojan://k@other.example:443#Same', 'trojan://new@new.example:443#Unique'].join('\n');
+  const collected = await external.collect();
+  expect(collected.sources.map(line => line.lineId)).toEqual([original!.lines[0]!.id, undefined, undefined]);
+});
