@@ -34,6 +34,7 @@ function fixture(options: { readonly setupFails?: boolean } = {}) {
     const file = join(binaries, arch);
     writeFileSync(file, [
       '#!/bin/sh',
+      'if [ -n "${CLI_CALL_LOG:-}" ]; then printf "%s %s\\n" "$1" "${MIOBRIDGE_VERSION:-}" >> "$CLI_CALL_LOG"; fi',
       ...(options.setupFails ? ['if [ "$1" = setup ]; then echo dependency-download-failed >&2; exit 1; fi'] : []),
       `echo ${arch}-v1`,
       '',
@@ -188,6 +189,19 @@ describe('CLI release distribution', () => {
     expect(result.stderr).toContain('MioBridge CLI 1.2.3 is installed, but runtime dependency setup failed.');
     expect(result.stderr).toContain(`Retry with: ${join(installDir, 'miobridge')} setup --yes --local-node`);
     expect(execFileSync(join(installDir, 'miobridge'), { encoding: 'utf8' }).trim()).toBe('x64-v1');
+  });
+
+  it.each([[[], true], [['--no-start'], false]])('reconciles existing services before setup failure, respecting %j', (flags, reconcile) => {
+    const { dir, release } = fixture({ setupFails: true });
+    const installDir = join(dir, 'installed');
+    mkdirSync(installDir);
+    writeFileSync(join(installDir, 'miobridge'), 'previous release');
+    const log = join(dir, 'calls.log');
+    const result = spawnSync('sh', [installer, '--version', '1.2.3', '--base-url', `file://${release}`, '--install-dir', installDir, ...flags], {
+      env: { ...process.env, HOME: dir, PATH: fakePlatform(dir, 'x86_64'), CLI_CALL_LOG: log }, encoding: 'utf8',
+    });
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual(reconcile ? ['upgrade 1.2.3', 'setup'] : ['setup']);
   });
 
   it('preserves user config and customized templates while staging the new default', () => {

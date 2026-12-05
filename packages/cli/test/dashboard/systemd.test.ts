@@ -44,6 +44,7 @@ async function fixture(overrides: Partial<SystemdAdapters> = {}, state: { active
     async writeAtomic(path, content) { files.set(path, content); },
     async remove(path) { removed.push(path); files.delete(path); },
     async isPortAvailable() { return true; },
+    async managedDashboard() { return undefined; },
     async waitForReady() { return true; },
     async confirmEnableLinger() { return true; },
     ...overrides,
@@ -85,6 +86,21 @@ describe('dashboard systemd user lifecycle', () => {
     await expect(service.start()).rejects.toThrow('systemd user manager is unavailable');
     expect(files.size).toBe(0);
   });
+
+  it.each([['1.0.0', true], ['2.0.0', false], [undefined, false]])(
+    'reconciles an active installation serving %s without starting another instance', async (previous, shouldRestart) => {
+      const run = vi.fn(async (_command: string, args: readonly string[]) => ({
+        exitCode: 0, stdout: args.includes('--property=MainPID') ? '1234' : args.includes('is-active') ? 'active' : '', stderr: '',
+      }));
+      const managedDashboard = vi.fn(async () => previous ? { host: '::1', port: 4400, version: previous } : undefined);
+      const waitForReady = vi.fn(async () => true);
+      const { service, root } = await fixture({ run, managedDashboard, waitForReady });
+      await service.start('2.0.0');
+      expect(managedDashboard).toHaveBeenCalledWith(1234, root);
+      expect(run.mock.calls.some(([, args]) => args.includes('try-restart'))).toBe(shouldRestart);
+      if (shouldRestart) expect(waitForReady).toHaveBeenCalledWith('::1', 4400, '2.0.0');
+      else expect(waitForReady).not.toHaveBeenCalled();
+    });
 
   it('requires explicit lingering confirmation and provides manual guidance', async () => {
     const declined = await fixture({ confirmEnableLinger: async () => false }, { linger: false });

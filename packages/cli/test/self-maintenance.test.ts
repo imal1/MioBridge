@@ -123,6 +123,17 @@ describe('CLI self maintenance', () => {
     expect(observe).toHaveBeenCalledWith('installed', expect.any(String));
   });
 
+  it('applies an already installed release to its stale Dashboard without downloading again', async () => {
+    const download = vi.fn();
+    const reconcileVersion = vi.fn(async () => true);
+    const { service } = harness({ download }, { currentVersion: '1.2.3', serviceControl: {
+      detect: vi.fn(), restart: vi.fn(), refreshUnit: vi.fn(), reconcileVersion,
+    } });
+    await expect(service.upgrade()).resolves.toContain('now serves MioBridge 1.2.3');
+    expect(reconcileVersion).toHaveBeenCalledWith('1.2.3');
+    expect(download).not.toHaveBeenCalled();
+  });
+
   it('checks the normalized pinned target without downloading or installing', async () => {
     const latestVersion = vi.fn();
     const download = vi.fn();
@@ -140,6 +151,18 @@ describe('CLI self maintenance', () => {
     await expect(service.upgrade(observe)).rejects.toBe(failure);
     expect(versions).toEqual(['1.2.3']);
     expect(observe.mock.calls).toEqual([['partial', failure.message]]);
+  });
+
+  it('activates the installed Dashboard before the independent Agent deployment can fail', async () => {
+    const events: string[] = [];
+    const { service } = harness({ writeVersion: async () => { events.push('installed'); } }, {
+      serviceControl: { detect: async () => 'systemd', refreshUnit: vi.fn(), restart: async version => { events.push(version); } },
+      afterInstall: async () => { events.push('agent'); throw new Error('agent failed'); },
+    });
+    const observe = vi.fn();
+    await expect(service.upgrade(observe)).rejects.toThrow('agent failed');
+    expect(events).toEqual(['installed', '1.2.3', 'agent']);
+    expect(observe).toHaveBeenCalledWith('partial', expect.stringContaining('Dashboard service definition refreshed and restarted'));
   });
 
   it('reports manual intervention when dashboard detection fails', async () => {

@@ -136,10 +136,12 @@ Agent 心跳首次失败显示「波动」，连续 3 次和 5 次失败分别�
 | 轮换令牌 | 管理员令牌用 `miobridge auth rotate`，订阅令牌用 `miobridge auth rotate --subscription`。轮换后分别重新登录或导入新地址 |
 | 只作为主控运行 | `miobridge nodes configure --no-local-node`，恢复本机节点用 `--local-node` |
 | 查看失败原因 | `miobridge logs --lines 100`，或从控制台任务打开对应日志。SSH 登出后服务停止时检查该用户的 systemd Linger |
-| 升级主控 | 点击桌面侧栏底部或移动端顶栏的 MioBridge 版本号，检查更新并确认目标版本。升级进度、日志和重启结果可在同一弹框查看。旧版控制台可先运行 `miobridge upgrade`。仅有令牌的旧安装还需执行 `miobridge auth init` |
+| 升级主控 | 点击桌面侧栏底部或移动端顶栏的 MioBridge 版本号，检查更新并确认目标版本。升级进度、日志和重启结果可在同一弹框查看。v2.1.4 及更早版本没有网页升级接口，首次升级使用 `miobridge upgrade`。仅有令牌的旧安装还需执行 `miobridge auth init` |
 | 备份与迁移 | 停止控制台，备份整个 `~/.config/miobridge` 并保留权限。另备份 Agent 运行用户的 `~/.config/miobridge-agent`。在目标机恢复后更新公网地址并运行 `miobridge doctor` |
 | 恢复损坏的服务器档案 | 日志若显示已回退到 `nodes.yaml.bak`，停止服务，备份损坏文件，恢复该副本后再启动 |
 | 卸载 | `miobridge uninstall` 保留配置、数据和备份。`miobridge uninstall --purge` 同时删除运行目录 |
+
+主控升级会自动重启由当前用户 systemd 托管的 Dashboard，并检查 `/health` 返回的运行版本。即使本机 Agent 升级失败，Dashboard 仍会切换到新版。再次执行 `miobridge upgrade` 时，已安装新版但仍运行旧版的受管服务会自动恢复；直接以前台或其他进程管理器启动的实例由其启动方管理。
 
 后台服务由用户级 systemd 管理。如果登出 SSH 后服务停止，执行 `sudo loginctl enable-linger "$USER"` 并重启控制台。用 `journalctl --user -u miobridge-dashboard.service -f` 读服务日志。旧版 1.4.0 初始化的账号若始终报密码错误，先升级，再按上表重置密码。
 

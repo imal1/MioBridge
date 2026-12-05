@@ -86,7 +86,8 @@ const createMaintenance = (progress: (message: string) => void) => new SelfMaint
       }
     },
     refreshUnit: () => dashboardDaemon.refreshUnit(),
-    restart: () => dashboardDaemon.restart(),
+    restart: version => dashboardDaemon.restart(version),
+    reconcileVersion: version => dashboardDaemon.reconcileVersion(version),
   },
   ...(process.env.MIOBRIDGE_REPOSITORY ? { repository: process.env.MIOBRIDGE_REPOSITORY } : {}),
   ...(process.env.MIOBRIDGE_VERSION ? { targetVersion: process.env.MIOBRIDGE_VERSION } : {}),
@@ -122,16 +123,15 @@ const exitCode = await runCli(process.argv.slice(2), {
       return `控制台: ${base}\n管理员令牌: ${config.admin_token}\n订阅: ${base}/clash.yaml?token=${config.subscription_token}`;
     }
     if (args.join(' ') === 'nodes upgrade-local') {
-      const deployment = new SshDeploymentService(composition);
-      const { taskId } = await deployment.startComponentDeployment('local', 'agent', 'upgrade');
-      const deadline = Date.now() + 1800000;
-      while (Date.now() < deadline) {
-        const task = await deployment.getComponentDeployment(taskId);
-        if (task?.status === 'success') return '本机 Agent 已升级并通过健康验收';
-        if (task?.status === 'error' || task?.status === 'cancelled') throw new Error(task.message);
-        await new Promise(resolve => setTimeout(resolve, 500));
+      // Older upgraders call the newly installed executable here and abandon the
+      // Dashboard handover if this Agent deployment fails.
+      try {
+        return await upgradeLocalAgent();
+      } catch (error) {
+        try { await dashboardDaemon.reconcileVersion(CLI_VERSION); }
+        catch (recovery) { output.stderr(recovery instanceof Error ? recovery.message : String(recovery)); }
+        throw error;
       }
-      throw new Error('本机 Agent 升级超时，请检查任务日志');
     }
     if (args[0] === 'status' && args.slice(1).every(arg => arg === '--json')) {
       const [status, daemon, metrics] = await Promise.all([composition.core.getStatus(), dashboardDaemon.status(), composition.core.getMetricsSnapshot()]);
@@ -227,7 +227,7 @@ const exitCode = await runCli(process.argv.slice(2), {
   },
   dashboard: {
     foreground: () => new DashboardForegroundService(composition.paths, createNodeForegroundAdapters(composition, upgradeJobs)).run(dashboardOptions),
-    daemon: async action => { const status = await dashboardDaemon[action](); return { ...status, message: `${status.message}\n控制台: ${dashboardConfig?.public_base_url ?? `http://127.0.0.1:${dashboardOptions.port ?? 3000}`}\n初始化管理员账号: miobridge auth init` }; },
+    daemon: async action => { const status = action === 'start' ? await dashboardDaemon.start(CLI_VERSION) : await dashboardDaemon[action](); return { ...status, message: `${status.message}\n控制台: ${dashboardConfig?.public_base_url ?? `http://127.0.0.1:${dashboardOptions.port ?? 3000}`}\n初始化管理员账号: miobridge auth init` }; },
   },
   output,
   readTextFile: path => readFile(path, 'utf8'),
@@ -241,3 +241,16 @@ const exitCode = await runCli(process.argv.slice(2), {
 process.removeListener('SIGINT', abortCommand);
 process.removeListener('SIGTERM', abortCommand);
 process.exitCode = exitCode;
+
+async function upgradeLocalAgent() {
+  const deployment = new SshDeploymentService(composition);
+  const { taskId } = await deployment.startComponentDeployment('local', 'agent', 'upgrade');
+  const deadline = Date.now() + 1800000;
+  while (Date.now() < deadline) {
+    const task = await deployment.getComponentDeployment(taskId);
+    if (task?.status === 'success') return '本机 Agent 已升级并通过健康验收';
+    if (task?.status === 'error' || task?.status === 'cancelled') throw new Error(task.message);
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error('本机 Agent 升级超时，请检查任务日志');
+}

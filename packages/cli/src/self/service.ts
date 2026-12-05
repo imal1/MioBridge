@@ -44,8 +44,9 @@ export interface SelfMaintenanceOptions {
    */
   readonly serviceControl?: {
     detect(): Promise<RunningDashboard>;
+    reconcileVersion?(version: string): Promise<boolean>;
     refreshUnit(): Promise<void>;
-    restart(): Promise<void>;
+    restart(expectedVersion: string): Promise<void>;
   };
 }
 
@@ -82,7 +83,8 @@ export class SelfMaintenanceService {
     if (!this.options.targetVersion) progress(`Resolving latest release of ${this.repository}...`);
     const version = await this.targetVersion();
     if (!options.reinstall && version === normalizeVersion(this.options.currentVersion)) {
-      const message = `MioBridge ${version} is already up to date.`;
+      const reconciled = await this.options.serviceControl?.reconcileVersion?.(version);
+      const message = reconciled ? `Dashboard service restarted and now serves MioBridge ${version}.` : `MioBridge ${version} is already up to date.`;
       observe?.('installed', message);
       return message;
     }
@@ -129,15 +131,19 @@ export class SelfMaintenanceService {
     await this.options.adapters.installDashboard(this.options.dashboardPath, archiveData);
     await this.installTemplate(archiveData, progress);
     await this.options.adapters.writeVersion(join(dirname(this.options.executablePath), '.miobridge-cli-version'), version);
+    // The release files are committed. A separate Agent deployment can fail or take up to 30 minutes.
+    const handover = await this.handOverRunningDashboard(version, progress);
     let linked: string;
     try {
       linked = await this.options.afterInstall?.(version) ?? '';
     } catch (error) {
-      observe?.('partial', error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      const detail = [reason, handover.message, handover.warning].filter(Boolean).join(' ');
+      if (detail !== reason) progress(detail);
+      observe?.('partial', detail);
       throw error;
     }
     const upgraded = `MioBridge and dashboard upgraded from ${this.options.currentVersion} to ${version}.`;
-    const handover = await this.handOverRunningDashboard(version, progress);
     const message = [upgraded, linked, handover.message].filter(Boolean).join(' ');
     observe?.(handover.state, handover.warning ? `${message} ${handover.warning}` : message);
     return message;
@@ -186,7 +192,7 @@ export class SelfMaintenanceService {
     try {
       await control.refreshUnit();
       progress('Restarting dashboard service...');
-      await control.restart();
+      await control.restart(version);
       return { state: 'installed', message: 'Dashboard service definition refreshed and restarted.' };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
