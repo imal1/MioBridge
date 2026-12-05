@@ -50,7 +50,7 @@ function SourceLines({ source, busy }: { source: SubscriptionSource; busy: boole
     },
     onSuccess: async data => {
       client.setQueryData(['subscription-source-lines', source.id, data.source.catalogUpdatedAt], data.lines)
-      setExpanded(true)
+      if (data.source.status === 'success') setExpanded(true)
     },
     onSettled: () => Promise.all([queryKeys.subscriptionSources, queryKeys.template].map(queryKey => client.invalidateQueries({ queryKey }))),
   })
@@ -160,7 +160,7 @@ export default function ExternalSources() {
           {source.lastAttemptAt && <><dt>最近尝试</dt><dd>{formatTime(source.lastAttemptAt)}</dd></>}
           <dt>最近成功</dt><dd>{source.lastSuccessAt ? formatTime(source.lastSuccessAt) : '尚无成功记录'}</dd>
           <dt>节点数量</dt><dd>{source.nodeCount}</dd>
-          <dt>本次缓存</dt><dd>{source.usedCache ? '已使用缓存' : '未使用'}</dd>
+          {source.status !== 'failed' && <><dt>上游订阅缓存</dt><dd>{source.usedCache ? '已使用缓存' : '未使用'}</dd></>}
         </dl>
         {source.error && <p className="break-words text-sm text-destructive">{safeMessage(source.error, '刷新失败')}</p>}
         {source.skippedCount > 0 && <p className="text-sm text-muted-foreground">已跳过 {source.skippedCount} 项 · {source.skipReasons.map(item => `${safeMessage(item.reason, '无法转换')} (${item.count})`).join('、')}</p>}

@@ -127,6 +127,7 @@ describe('ExternalSources', () => {
     expect(within(cards[0]!).getByText(/当前沿用上次成功的线路目录/)).toBeDefined()
     expect(within(cards[1]!).getByText('尚无成功保存的线路目录。')).toBeDefined()
     expect(within(cards[1]!).queryByText(/沿用上次/)).toBeNull()
+    expect(within(cards[1]!).queryByText('未使用')).toBeNull()
   })
 
   it('updates only the selected source without starting a generation job', async () => {
