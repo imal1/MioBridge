@@ -34,7 +34,7 @@ PRs as a request surface: no.
 | v0.2 协作与知识留存 | 当时引入贡献说明和项目记忆；现由 Matt 工作流、共享词表和 ADR 承接。[工程入口](../../CLAUDE.md#agent-skills) |
 | v1.0 分布式控制面 | 主控汇总、子节点 Agent、HMAC 检查和远端部署建立了自托管基线。[部署验收](../../packages/e2e/tests/dashboard/nodes-deploy.spec.ts) |
 | v1.1 认证与 API 密钥 | 当时暂缓；现有管理员登录、会话以及独立的管理员和订阅令牌。多用户和面向多个调用方的密钥管理仍属原规划的后续范围。[登录验收](../../packages/e2e/tests/dashboard/password-auth.spec.ts) |
-| v1.2 在线配置 | 控制台支持校验、原子保存、备份恢复、脱敏导出和导入预览，可区分即时生效与需重启的配置。[配置契约](../../packages/e2e/tests/dashboard/config-api-boundaries.spec.ts) |
+| v1.2 在线配置 | 管理 API 保留校验、原子保存、备份恢复、脱敏导出和导入预览。v2.1.4 起通过 CLI 修改配置，旧配置页书签跳转到管理首页。[配置契约](../../packages/e2e/tests/dashboard/config-api-boundaries.spec.ts) |
 | v1.3 来源管理 | 已有受管内核、外部 URL、来源状态、去重与节点改名。粘贴的链接可保存为具名来源，可编辑、停用或删除，参与后续更新。文件上传暂缓。保存前逐源测试、延迟与失败原因、通用筛选仍是原规划候选。[外部源验收](../../packages/e2e/tests/dashboard/external-sources.spec.ts) |
 | v1.4 输出定制 | 现有自定义模板、mihomo 校验、Clash 下载、订阅 URL 和二维码。Dashboard 的三维勾选、预览和保存行为见上方验收目标。多个内置模板仍是原规划候选。[发布与模板](../../README.md#来源模板与发布) |
 | v1.5 可观测性 | 已有日志筛选、任务历史、24h／7d／30d 指标和 Webhook 投递记录。原规划中的可配置告警规则应单独验收。[控制台验收](../../packages/e2e/tests/dashboard/subscription-config-observability.spec.ts) |

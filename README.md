@@ -145,7 +145,7 @@ Agent 心跳首次失败显示「波动」，连续 3 次和 5 次失败分别�
 
 安装时可用 `--version`、`--base-url` 和 `--install-dir` 指定版本、镜像与目录，`--no-start` 跳过自动启动。校验失败时，从同一发行版取得归档和 `SHA256SUMS`。配置的二进制路径优先，其后依次查找运行目录的 `bin/`、仓库 `bin/` 和 PATH。隔离运行使用 `MIOBRIDGE_CONFIG_DIR`。[主控安装器](scripts/install.sh) · [运行依赖版本](packages/cli/src/setup/catalog.ts)
 
-浏览器管理会话有效期为 24 小时。自动化调用管理 API 使用管理员 Bearer 令牌。查询接口契约可读取 `/api/openapi.json`；立即刷新使用 `POST /api/update`。配置页可查看实际生效的模板和需重启的字段。Webhook 支持 generic、Telegram、Bark、企业微信，测试发送后的结果可在投递历史查看。
+浏览器管理会话有效期为 24 小时。自动化调用管理 API 使用管理员 Bearer 令牌。查询接口契约可读取 `/api/openapi.json`；立即刷新使用 `POST /api/update`。运行 `miobridge config show` 查看配置；修改字段后按 `miobridge config set` 的提示重启控制台。Webhook 支持 generic、Telegram、Bark、企业微信，测试发送后的结果可在投递历史查看。
 
 ### 常见故障
 
@@ -154,7 +154,7 @@ Agent 心跳首次失败显示「波动」，连续 3 次和 5 次失败分别�
 | 控制台无法访问或找不到 provider | 运行 `miobridge dashboard status`，检查监听端口及用户服务日志。静态资源缺失时从匹配版本升级或重装 |
 | 客户端订阅返回 401 | 用 `miobridge subscription url` 取得当前完整地址。订阅可以下载但代理无法连接时，另查协议端口、连接域名和证书 |
 | Agent 在线却没有代理节点 | 在节点详情分别检查已安装、已监控、配置可读三种状态。233boy 管理的内核还需能通过其 `url [name]` 命令导出节点 |
-| 配置已保存但效果未变 | 查看配置页的生效路径和重启提示。模板优先读取 `template.user.yaml`；订阅出口设置在重新生成后生效 |
+| 配置已保存但效果未变 | 用 `miobridge config get <field-path>` 核对配置值；需要重启时执行 `miobridge dashboard restart`。模板优先读取 `template.user.yaml`；订阅出口设置在重新生成后生效 |
 | 手动更新失败但还能下载 | 在任务历史核对最近成功时间、失败原因与来源差异；上次成功的文件会继续服务 |
 
 ## 开发与协作

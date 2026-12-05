@@ -14,7 +14,7 @@
     },
     "agent": {
       "name": "miobridge-agent",
-      "version": "2.1.5",
+      "version": "2.1.6",
       "devDependencies": {
         "@types/bun": "latest",
         "@types/node": "^24.0.8",
@@ -23,7 +23,7 @@
     },
     "packages/cli": {
       "name": "@miobridge/cli",
-      "version": "2.1.5",
+      "version": "2.1.6",
       "bin": {
         "miobridge": "./dist/main.js",
       },
@@ -42,7 +42,7 @@
     },
     "packages/core": {
       "name": "@miobridge/core",
-      "version": "2.1.5",
+      "version": "2.1.6",
       "dependencies": {
         "croner": "9.1.0",
         "ipaddr.js": "^2.4.0",
@@ -58,7 +58,7 @@
     },
     "packages/e2e": {
       "name": "@miobridge/e2e",
-      "version": "2.1.5",
+      "version": "2.1.6",
       "devDependencies": {
         "@miobridge/cli": "workspace:*",
         "@miobridge/core": "workspace:*",
@@ -70,7 +70,7 @@
     },
     "packages/frontend": {
       "name": "@miobridge/frontend",
-      "version": "2.1.5",
+      "version": "2.1.6",
       "dependencies": {
         "@radix-ui/react-checkbox": "^1.4.1",
         "@radix-ui/react-collapsible": "^1.2.1",
@@ -119,7 +119,7 @@
     },
     "packages/integration": {
       "name": "@miobridge/integration",
-      "version": "2.1.5",
+      "version": "2.1.6",
       "devDependencies": {
         "@miobridge/core": "workspace:*",
         "@types/node": "^24.0.8",
