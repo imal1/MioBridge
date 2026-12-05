@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import MainUpgradeDialog, { useMainUpgradeStatus } from '../MainUpgradeDialog'
 import { apiService } from '@/lib/api'
 import { ActionLink, OperationAction } from '@/components/shared/OperationAction'
 import { Link, useLocation } from 'react-router-dom'
@@ -9,17 +11,29 @@ import PrimaryNavigation from './PrimaryNavigation'
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme()
   const { pathname } = useLocation()
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const upgrade = useMainUpgradeStatus(upgradeOpen)
+  const version = upgrade.data?.currentVersion
+  const versionButton = <OperationAction variant="ghost" size="sm" className="min-w-0 justify-start"
+    aria-haspopup="dialog" aria-label={version ? `MioBridge v${version}，主控升级` : 'MioBridge 主控升级'}
+    onClick={() => { setUpgradeOpen(true); void upgrade.refetch() }}>
+    {version ? `MioBridge v${version}` : '主控版本'}
+  </OperationAction>
   const nested = !['/', '/subscription', '/manage', '/help'].includes(pathname)
   return <div className="mb-app">
     <aside className="mb-sidebar hidden lg:flex">
       <Link className="mb-6 flex items-center gap-2 px-2 font-bold" to="/"><Activity className="size-5 text-primary" />MioBridge</Link>
       <PrimaryNavigation />
-      <OperationAction className="mt-auto justify-start" variant="ghost" onClick={toggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}{theme === 'dark' ? '浅色模式' : '深色模式'}</OperationAction>
+      <div className="mt-auto">{versionButton}</div>
+      <OperationAction className="justify-start" variant="ghost" onClick={toggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}{theme === 'dark' ? '浅色模式' : '深色模式'}</OperationAction>
     </aside>
     <header className="flex items-center justify-between border-b bg-card px-3 py-2 lg:hidden">
       <PrimaryNavigation />
-      <OperationAction size="icon" variant="ghost" aria-label={theme === 'dark' ? '浅色模式' : '深色模式'} onClick={toggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</OperationAction>
+      <div className="flex items-center gap-1">{versionButton}
+        <OperationAction size="icon" variant="ghost" aria-label={theme === 'dark' ? '浅色模式' : '深色模式'} onClick={toggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</OperationAction>
+      </div>
     </header>
+    {upgradeOpen && <MainUpgradeDialog status={upgrade} onClose={() => setUpgradeOpen(false)} />}
     <main id="main-content" className="mb-main min-w-0">
       {nested && <ActionLink variant="link" size="sm" className="mb-2 px-0" to="/manage"><ChevronLeft />管理</ActionLink>}
       {children}

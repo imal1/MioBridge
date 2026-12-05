@@ -44,7 +44,7 @@ export class DashboardForegroundService {
   }
 }
 
-export function createNodeForegroundAdapters(composition: NodeCoreComposition): ForegroundAdapters {
+export function createNodeForegroundAdapters(composition: NodeCoreComposition, upgrade?: import('./server/composition.js').DashboardServerDependencies['upgrade']): ForegroundAdapters {
   return {
     serve({ host, port, provider }) {
       return runNodeDashboardServer({
@@ -53,7 +53,7 @@ export function createNodeForegroundAdapters(composition: NodeCoreComposition): 
         root: provider.root,
         reservedPaths: provider.manifest.reservedPaths,
         fallbackToIndex: provider.manifest.spaFallback ?? true,
-        dependencies: createNodeDashboardDependencies(composition),
+        dependencies: { ...createNodeDashboardDependencies(composition), ...(upgrade && { upgrade }) },
       });
     },
   };

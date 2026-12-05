@@ -8,6 +8,9 @@ import { DependencySetupService } from './setup/service.js';
 import { createNodeSetupAdapters } from './setup/nodeAdapters.js';
 import { DashboardForegroundService, createNodeForegroundAdapters } from './dashboard/foreground.js';
 import { DashboardSystemdService, createNodeSystemdAdapters } from './dashboard/systemd.js';
+import { FileStateStore } from '@miobridge/core';
+import { MainUpgradeJobs } from './self/upgradeJobs.js';
+import { launchUpgrade } from './self/launchUpgrade.js';
 import { SelfMaintenanceService } from './self/service.js';
 import { createNodeSelfMaintenanceAdapters } from './self/nodeAdapters.js';
 import { LocalNodeConfigurationService } from './nodes/localConfiguration.js';
@@ -15,6 +18,7 @@ import { createNodeMaintenanceService } from './dashboard/server/ssh/maintenance
 import { validateNodeProxy } from '@miobridge/core';
 import { access, chmod, readFile, writeFile } from 'node:fs/promises';
 
+import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SshDeploymentService } from './dashboard/server/sshDeployment.js';
@@ -51,12 +55,14 @@ async function maintenanceNode(nodeId: string) {
   return node;
 }
 const dashboardDaemon = new DashboardSystemdService(composition.paths, createNodeSystemdAdapters(), dashboardOptions);
-const maintenance = new SelfMaintenanceService({
+const createMaintenance = (progress: (message: string) => void) => new SelfMaintenanceService({
   async afterInstall(version) {
     const local = (await composition.repository.list({ enabledOnly: false })).find(node => node.id === 'local');
     const outdated = (await composition.repository.list()).filter(node => node.id !== 'local' && node.agent?.deployed && node.agent.version !== version);
     const notice = outdated.length ? `需升级 Agent 的子服务器：${outdated.map(node => node.name).join('、')}` : '';
     if (!local?.agent?.deployed) return notice;
+    if (notice) progress(notice);
+    progress('正在升级本机 Agent 并等待健康检查');
     const result = await execFileAsync(process.execPath, ['nodes', 'upgrade-local'], { timeout: 1800000, env: process.env });
     return `${result.stdout}\n${notice}`;
   },
@@ -65,10 +71,11 @@ const maintenance = new SelfMaintenanceService({
   dashboardPath: `${composition.paths.distDir}/dashboard`,
   configDir: composition.paths.baseDir,
   adapters: createNodeSelfMaintenanceAdapters(),
-  progress: message => output.stdout(message),
+  progress,
   serviceControl: {
     async detect() {
       if ((await dashboardDaemon.status()).state === 'running') return 'systemd';
+      if (process.env.MIOBRIDGE_UPGRADE_TASK) return 'external';
       // systemd 没接管但端口上有活的 dashboard，多半是前台进程还在跑旧版本。
       const port = Number(process.env.MIOBRIDGE_DASHBOARD_PORT) || dashboardConfig?.port || 3000;
       try {
@@ -84,6 +91,23 @@ const maintenance = new SelfMaintenanceService({
   ...(process.env.MIOBRIDGE_REPOSITORY ? { repository: process.env.MIOBRIDGE_REPOSITORY } : {}),
   ...(process.env.MIOBRIDGE_VERSION ? { targetVersion: process.env.MIOBRIDGE_VERSION } : {}),
   ...(process.env.MIOBRIDGE_RELEASE_BASE_URL ? { releaseBaseUrl: process.env.MIOBRIDGE_RELEASE_BASE_URL } : {}),
+});
+const maintenance = createMaintenance(output.stdout);
+const upgradeStore = new FileStateStore(composition.paths);
+const upgradeJobs = new MainUpgradeJobs(upgradeStore, CLI_VERSION, async () => {
+  const target = await maintenance.targetVersion();
+  // Release binaries run on Bun. The web action only offers newer releases.
+  const runtime = (globalThis as { Bun?: { semver: { order(a: string, b: string): number } } }).Bun;
+  return runtime && runtime.semver.order(target, CLI_VERSION) < 0 ? CLI_VERSION : target;
+}, async (id, target) => {
+  if (process.platform !== 'linux' || !import.meta.url.startsWith('file:///$bunfs/')) {
+    throw new Error('Web 升级需要使用 Linux 发行版 miobridge 启动控制台');
+  }
+  const managed = (await dashboardDaemon.status()).state === 'running';
+  return launchUpgrade(id, target, managed);
+}, async () => {
+  try { return (await readFile(join(dirname(process.execPath), '.miobridge-cli-version'), 'utf8')).trim(); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 });
 const commandAbort = new AbortController();
 const abortCommand = () => commandAbort.abort();
@@ -182,7 +206,14 @@ const exitCode = await runCli(process.argv.slice(2), {
     }),
   },
   maintenance: {
-    upgrade: () => maintenance.upgrade(),
+    upgrade: () => {
+      const id = process.env.MIOBRIDGE_UPGRADE_TASK;
+      const target = process.env.MIOBRIDGE_VERSION;
+      const lock = 'jobs/main-upgrade-install';
+      if (id && target) return upgradeJobs.run(id, target, (progress, observe) =>
+        upgradeStore.withLock(lock, () => createMaintenance(progress).upgrade(observe, { reinstall: true })));
+      return upgradeStore.withLock(lock, () => maintenance.upgrade());
+    },
     async uninstall(purge) {
       const local = (await composition.repository.list({ enabledOnly: false })).find(node => node.id === 'local');
       const installed = await Promise.any([access(`${process.env.HOME}/.local/bin/miobridge-agent`), access('/etc/systemd/system/miobridge-agent.service')]).then(() => true, () => false);
@@ -195,7 +226,7 @@ const exitCode = await runCli(process.argv.slice(2), {
     },
   },
   dashboard: {
-    foreground: () => new DashboardForegroundService(composition.paths, createNodeForegroundAdapters(composition)).run(dashboardOptions),
+    foreground: () => new DashboardForegroundService(composition.paths, createNodeForegroundAdapters(composition, upgradeJobs)).run(dashboardOptions),
     daemon: async action => { const status = await dashboardDaemon[action](); return { ...status, message: `${status.message}\n控制台: ${dashboardConfig?.public_base_url ?? `http://127.0.0.1:${dashboardOptions.port ?? 3000}`}\n初始化管理员账号: miobridge auth init` }; },
   },
   output,

@@ -191,7 +191,33 @@ export class ApiError extends Error {
   }
 }
 
+export interface MainUpgradeStatus {
+  currentVersion: string;
+  task: null | {
+    id: string;
+    targetVersion: string;
+    state: 'running' | 'installed' | 'manual' | 'partial' | 'failed';
+    message: string;
+    log: string[];
+  };
+}
+
 class ApiService {
+  async getMainUpgrade(): Promise<MainUpgradeStatus> {
+    try { return (await apiClient.get('api/main-upgrade', { cache: 'no-store' }).json<{ data: MainUpgradeStatus }>()).data; }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async checkMainUpgrade(): Promise<{ targetVersion: string }> {
+    try { return (await apiClient.get('api/main-upgrade/check', { cache: 'no-store' }).json<{ data: { targetVersion: string } }>()).data; }
+    catch (error) { return this.handleError(error); }
+  }
+
+  async startMainUpgrade(targetVersion: string): Promise<MainUpgradeStatus> {
+    try { return (await apiClient.post('api/main-upgrade', { json: { targetVersion } }).json<{ data: MainUpgradeStatus }>()).data; }
+    catch (error) { return this.handleError(error); }
+  }
+
   // Session endpoints return bare HTTP statuses, including expected login and rate-limit responses.
   authSession() {
     return apiClient.get('api/auth/session', { cache: 'no-store', throwHttpErrors: false })
