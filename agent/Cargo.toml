@@ -1,0 +1,26 @@
+[package]
+name = "miobridge-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+miobridge-protocol.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+crc32fast.workspace = true
+flate2.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+serde_yaml_ng.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+tempfile.workspace = true

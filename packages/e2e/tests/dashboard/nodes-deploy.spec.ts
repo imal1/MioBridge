@@ -18,9 +18,9 @@ const PREFLIGHT_CHECKS = [
   'Linux 系统',
   'CPU 架构',
   '磁盘空间',
-  'systemd',
+  '用户级 systemd',
   '下载工具',
-  '管理员权限',
+  '执行权限',
 ] as const
 
 type DetailTab = '概览' | '部署' | 'Agent' | '运行时'
@@ -609,7 +609,7 @@ test.describe('E03 — 服务器档案管理', () => {
       data: {
         name: 'E2E 私钥节点', host: 'privatekey-node.e2e.invalid', location: 'E2E-LAB',
         sshUser: 'deploy', sshPort: 2222, sshAuthMethod: 'privateKey',
-        sshPrivateKey: 'BEGIN E2E TEST KEY',
+        sshPrivateKey: PRIVATE_KEY,
       },
     })
     expect(created.ok()).toBeTruthy()
@@ -974,7 +974,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
       status: 'error',
       step: 'done',
       progress: 100,
-      errorCode: 'FIXTURE_DEPLOYMENT_FAILED',
+      errorCode: 'DEPLOYMENT_FAILED',
       options: { preserveConfig: true, preserveData: true },
     })
 
@@ -1023,7 +1023,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
       step: 'done',
       progress: 100,
       beforeVersion: '1.0.0-e2e',
-      afterVersion: '1.0.1-e2e',
+      afterVersion: (await snapshot()).version,
     })
 
     const eventResponse = await request.get(`/api/deployments/${body.data.taskId}/events`, {
@@ -1080,7 +1080,7 @@ test.describe('E05 — 部署 UI、取消与重试', () => {
     expect(events.map(event => event.message)).toEqual(expect.arrayContaining([
       '任务已进入部署队列',
       '检查 SSH、架构与目标状态',
-      '安装 xray',
+      '使用 233boy 脚本安装 xray',
     ]))
     for (const event of events) expect(Date.parse(event.timestamp)).not.toBeNaN()
   })

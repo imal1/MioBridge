@@ -4,9 +4,15 @@ Create a checksum-covered CLI and Agent release after all gates pass.
 
 ## Steps
 
-1. Read the target version from the root package manifest and verify that the workspace versions and compiled CLI/Agent fallbacks agree:
+1. Align the root package, Bun workspace manifests and Cargo workspace version. Verify the CLI and Agent build defaults before setting a release override.
    ```bash
-   bun -p "require('./package.json').version"
+   release_version=$(bun -p "require('./package.json').version")
+   for package in packages/frontend packages/core packages/e2e; do
+     test "$(bun -p "require('./$package/package.json').version")" = "$release_version"
+   done
+   cargo check --locked --workspace
+   test "$(cargo run --locked --quiet -p miobridge -- --version)" = "$release_version"
+   test "$(cargo run --locked --quiet -p miobridge-agent -- --version)" = "$release_version"
    ```
 
 2. Confirm that `main` is clean, pushed, and has successful `ci.yml` and

@@ -1,0 +1,23 @@
+[package]
+name = "miobridge-integration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+miobridge-protocol.workspace = true
+anyhow.workspace = true
+miobridge-core.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+miobridge = { path = "../cli" }
+miobridge-agent = { path = "../../agent" }
+miobridge-core = { workspace = true, features = ["test-support"] }

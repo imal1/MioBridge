@@ -5,25 +5,26 @@
   "private": true,
   "packageManager": "bun@1.4.5",
   "workspaces": [
-    "packages/*",
-    "agent"
+    "packages/frontend",
+    "packages/core",
+    "packages/e2e"
   ],
   "scripts": {
     "dev": "cd packages/frontend && bun run dev",
     "build": "cd packages/frontend && bun run build",
-    "typecheck": "bun run core:build && cd packages/frontend && bunx tsc --noEmit",
-    "core:build": "bun run --cwd packages/core build",
-    "core:test": "bun run --cwd packages/core test",
-    "core:typecheck": "bun run --cwd packages/core typecheck",
-    "cli:build": "bun run --cwd packages/cli build",
-    "cli:release": "bun run --cwd packages/cli build:release",
-    "cli:test": "bun run --cwd packages/cli test",
-    "cli:typecheck": "bun run --cwd packages/cli typecheck",
-    "integration:test": "bun run --cwd packages/integration test",
-    "integration:typecheck": "bun run --cwd packages/integration typecheck",
+    "typecheck": "cd packages/frontend && bunx tsc --noEmit",
+    "core:build": "cargo build --locked -p miobridge-core",
+    "core:test": "cargo test --locked -p miobridge-core",
+    "core:typecheck": "cargo check --all-targets --locked -p miobridge-core",
+    "cli:build": "cargo build --locked -p miobridge",
+    "cli:release": "bash scripts/package-cli-release.sh",
+    "cli:test": "cargo test --locked -p miobridge",
+    "cli:typecheck": "cargo check --all-targets --locked -p miobridge",
+    "integration:test": "cargo test --locked -p miobridge-integration",
+    "integration:typecheck": "cargo check --all-targets --locked -p miobridge-integration",
     "e2e:setup": "bun install --frozen-lockfile && bun run --cwd packages/e2e browser:install:deps && bun run e2e:prepare && bun run --cwd packages/e2e typecheck",
-    "e2e:prepare": "bun run cli:build && bun run build",
-    "e2e:typecheck": "bun run cli:build && bun run --cwd packages/e2e typecheck",
+    "e2e:prepare": "cargo build --locked -p miobridge-e2e && bun run build",
+    "e2e:typecheck": "cargo check --locked -p miobridge-e2e && bun run --cwd packages/e2e typecheck",
     "e2e:smoke": "bun run e2e:prepare && bun run --cwd packages/e2e test -- tests/dashboard/shell-overview.spec.ts --project=desktop-chromium --grep=\"健康端点与 SPA fallback\"",
     "e2e:sop": "bun run e2e:prepare && bun run --cwd packages/e2e test:sop",
     "e2e": "bun run e2e:prepare && bun run --cwd packages/e2e test",
@@ -34,7 +35,10 @@
     "clean": "rm -rf packages/frontend/dist",
     "frontend:dev": "cd packages/frontend && bun run dev",
     "frontend:build": "cd packages/frontend && bun run build",
-    "frontend:lint": "cd packages/frontend && bun run lint"
+    "frontend:lint": "cd packages/frontend && bun run lint",
+    "agent:build": "cargo build --locked -p miobridge-agent",
+    "agent:typecheck": "cargo check --all-targets --locked -p miobridge-agent",
+    "agent:test": "cargo test --locked -p miobridge-agent"
   },
   "keywords": [
     "miobridge",
@@ -48,6 +52,7 @@
     "trojan",
     "hysteria2",
     "tuic",
+    "rust",
     "typescript",
     "api",
     "proxy",
@@ -66,10 +71,8 @@
   "homepage": "https://github.com/imal1/miobridge#readme",
   "devDependencies": {
     "@types/node": "^24.0.8",
-    "@vitest/coverage-v8": "4.1.9",
     "oxlint": "^1.6.0",
-    "typescript": "^6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "^6.0.3"
   },
   "engines": {
     "node": ">=18.0.0",

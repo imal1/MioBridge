@@ -11,7 +11,7 @@ jobs:
   user-systemd:
     name: User service reconnect and compatibility URLs
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
 
     steps:
       - uses: actions/checkout@v4
@@ -19,14 +19,25 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - name: Install Linux musl build targets
+        run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools gcc-aarch64-linux-gnu
+          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+          echo "CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+          echo "AR_aarch64_unknown_linux_musl=aarch64-linux-gnu-ar" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld" >> "$GITHUB_ENV"
       - name: Compile Linux x64 CLI
         env:
           MIOBRIDGE_RELEASE_VERSION: 0.0.0-e2e
         run: |
-          rm -rf packages/core/dist packages/cli/dist dist/cli-release
+          rm -rf dist/cli-release
           bun run cli:release
-          bun build packages/cli/src/main.ts --compile --target=bun-linux-x64 --external cpu-features \
-            --define "process.env.MIOBRIDGE_BUILD_VERSION='0.0.0-before'" --outfile dist/cli-release/miobridge-before
+          cargo build --locked --release --target x86_64-unknown-linux-musl -p miobridge-integration --bin miobridge-systemd-e2e
+          MIOBRIDGE_BUILD_VERSION=0.0.0-before cargo build --locked --release --target x86_64-unknown-linux-musl -p miobridge
+          cp target/x86_64-unknown-linux-musl/release/miobridge dist/cli-release/miobridge-before
       - name: Start disposable systemd host
         run: |
           set -euo pipefail
@@ -48,8 +59,8 @@ jobs:
           docker cp dist/cli-release/miobridge-0.0.0-e2e-linux-x64.tar.gz miobridge-systemd-e2e:/root/release.tar.gz
           docker exec miobridge-systemd-e2e sh -c 'mkdir /root/release && tar -xzf /root/release.tar.gz -C /root/release'
           docker cp dist/cli-release/miobridge-before miobridge-systemd-e2e:/root/miobridge-before
-          docker cp scripts/e2e-cli-systemd.sh miobridge-systemd-e2e:/root/e2e-cli-systemd.sh
-          docker exec miobridge-systemd-e2e bash /root/e2e-cli-systemd.sh /root/release/miobridge /root/miobridge-before
+          docker cp target/x86_64-unknown-linux-musl/release/miobridge-systemd-e2e miobridge-systemd-e2e:/root/miobridge-systemd-e2e
+          docker exec miobridge-systemd-e2e /root/miobridge-systemd-e2e /root/release/miobridge /root/miobridge-before
       - name: Print systemd logs on failure
         if: failure()
         run: docker logs miobridge-systemd-e2e || true

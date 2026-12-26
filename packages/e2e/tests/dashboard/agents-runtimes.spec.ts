@@ -92,7 +92,7 @@ test.describe('E07 · Agent 运行维护', () => {
     await maintenance.getByRole('button', { name: '开始体检', exact: true }).click();
     const checks = maintenance.getByRole('list', { name: '体检结果' });
     await expect(checks).toContainText('用户服务将在退出登录后失去持久运行保障');
-    await expect(checks).toContainText('启用运行用户的 Linger 后重新验收');
+    await expect(checks).toContainText('启用用户 miobridge 的 Linger');
     await expect(checks).toContainText('公开 HTTP + HMAC 健康检查通过');
     await expect(repair).toBeEnabled();
     expect((await snapshot()).requests.filter(item => /\/(repair|migrate-service)$/.test(item.path))).toEqual([]);

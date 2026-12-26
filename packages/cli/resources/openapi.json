@@ -1,0 +1,4132 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MioBridge API"
+  },
+  "components": {
+    "securitySchemes": {
+      "adminToken": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "adminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "miobridge_session"
+      }
+    },
+    "schemas": {
+      "Source": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "maskedUrl": {
+            "type": "string",
+            "description": "只显示协议、主机、可选端口及 /…"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "success",
+              "cached",
+              "failed",
+              "disabled"
+            ]
+          },
+          "lastAttemptAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "nodeCount": {
+            "type": "integer"
+          },
+          "usedCache": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skippedCount": {
+            "type": "integer"
+          },
+          "skipReasons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "count"
+              ]
+            }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "url",
+              "paste"
+            ]
+          },
+          "catalogUpdatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "catalogRefreshFailedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "refreshProgress": {
+            "description": "仅在刷新线路目录期间返回，completed 为已处理的线路数（含未检测）",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "phase": {
+                    "enum": [
+                      "fetching",
+                      "parsing",
+                      "saving"
+                    ]
+                  }
+                },
+                "required": [
+                  "phase"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "phase": {
+                    "const": "probing"
+                  },
+                  "completed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "phase",
+                  "completed",
+                  "total"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "maskedUrl",
+          "status",
+          "lastAttemptAt",
+          "lastSuccessAt",
+          "nodeCount",
+          "usedCache",
+          "error",
+          "skippedCount",
+          "skipReasons"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/api/cluster/status": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "查询节点与运行时聚合状态",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/nodes": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "创建节点档案",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "新建节点档案",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "location": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kernels": {
+                    "type": "array",
+                    "description": "受监控的协议核心及其配置路径",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "sing-box",
+                            "xray",
+                            "v2ray"
+                          ]
+                        },
+                        "configPath": {
+                          "type": "string",
+                          "description": "绝对路径；缺省时使用检测到的默认路径"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    }
+                  },
+                  "proxy": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "订阅出口设置：只影响生成的订阅产物，与 Agent 管理地址 host 无关。提交即整体替换，null 或空对象表示清除；各字段缺省时沿用内核上报值",
+                    "properties": {
+                      "server": {
+                        "type": "string",
+                        "description": "客户端连接域名或 IP"
+                      },
+                      "sni": {
+                        "type": "string",
+                        "description": "TLS server name；Reality 与非 TLS 协议不受影响"
+                      },
+                      "certVerify": {
+                        "type": "string",
+                        "enum": [
+                          "strict",
+                          "insecure"
+                        ],
+                        "description": "strict 导出 skip-cert-verify: false；insecure 用于自签证书"
+                      },
+                      "protocols": {
+                        "type": "array",
+                        "description": "server / sni / certVerify 生效的协议范围；缺省对全部协议生效",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "vless",
+                            "vmess",
+                            "trojan",
+                            "hysteria2",
+                            "tuic",
+                            "ss"
+                          ]
+                        }
+                      },
+                      "displayName": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "订阅显示名称；节点导出为「显示名称 + 协议」，策略组引用同步更新"
+                      }
+                    }
+                  },
+                  "sshUser": {
+                    "type": "string",
+                    "description": "SSH 登录用户"
+                  },
+                  "sshPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "SSH 端口"
+                  },
+                  "sshAuthMethod": {
+                    "type": "string",
+                    "enum": [
+                      "password",
+                      "privateKey"
+                    ],
+                    "description": "认证方式"
+                  },
+                  "sshPassword": {
+                    "type": "string",
+                    "description": "写入用凭据；响应中永不回传"
+                  },
+                  "sshPrivateKey": {
+                    "type": "string",
+                    "description": "写入用凭据；响应中永不回传"
+                  }
+                },
+                "required": [
+                  "name",
+                  "host"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/nodes/{id}": {
+      "patch": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "更新节点档案",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "更新节点档案；只提交需要变更的字段",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "location": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "是否纳管该节点"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "proxy": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "订阅出口设置：只影响生成的订阅产物，与 Agent 管理地址 host 无关。提交即整体替换，null 或空对象表示清除；各字段缺省时沿用内核上报值",
+                    "properties": {
+                      "server": {
+                        "type": "string",
+                        "description": "客户端连接域名或 IP"
+                      },
+                      "sni": {
+                        "type": "string",
+                        "description": "TLS server name；Reality 与非 TLS 协议不受影响"
+                      },
+                      "certVerify": {
+                        "type": "string",
+                        "enum": [
+                          "strict",
+                          "insecure"
+                        ],
+                        "description": "strict 导出 skip-cert-verify: false；insecure 用于自签证书"
+                      },
+                      "protocols": {
+                        "type": "array",
+                        "description": "server / sni / certVerify 生效的协议范围；缺省对全部协议生效",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "vless",
+                            "vmess",
+                            "trojan",
+                            "hysteria2",
+                            "tuic",
+                            "ss"
+                          ]
+                        }
+                      },
+                      "displayName": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "订阅显示名称；节点导出为「显示名称 + 协议」，策略组引用同步更新"
+                      }
+                    }
+                  },
+                  "sshUser": {
+                    "type": "string",
+                    "description": "SSH 登录用户"
+                  },
+                  "sshPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "SSH 端口"
+                  },
+                  "sshAuthMethod": {
+                    "type": "string",
+                    "enum": [
+                      "password",
+                      "privateKey"
+                    ],
+                    "description": "认证方式"
+                  },
+                  "sshPassword": {
+                    "type": "string",
+                    "description": "写入用凭据；响应中永不回传"
+                  },
+                  "sshPrivateKey": {
+                    "type": "string",
+                    "description": "写入用凭据；响应中永不回传"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "删除节点档案",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/nodes/{id}/preflight": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "执行节点 SSH 预检",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "可选的临时 SSH 覆盖参数",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ssh": {
+                    "type": "object",
+                    "properties": {
+                      "sshUser": {
+                        "type": "string",
+                        "description": "SSH 登录用户"
+                      },
+                      "sshPort": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535,
+                        "description": "SSH 端口"
+                      },
+                      "sshAuthMethod": {
+                        "type": "string",
+                        "enum": [
+                          "password",
+                          "privateKey"
+                        ],
+                        "description": "认证方式"
+                      },
+                      "sshPassword": {
+                        "type": "string",
+                        "description": "写入用凭据；响应中永不回传"
+                      },
+                      "sshPrivateKey": {
+                        "type": "string",
+                        "description": "写入用凭据；响应中永不回传"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/nodes/{id}/diagnostics": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "检查节点服务、Linger、版本及公开健康接口",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/nodes/{id}/repair": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "显式修复节点并执行断线存活验收",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/nodes/{id}/migrate-service": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "迁移至指定用户的系统级 Agent 服务",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "系统级服务的非特权运行用户；迁移须显式触发",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "runtimeUser": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*[$]?$",
+                    "description": "目标服务器上已存在的非 root 用户"
+                  }
+                },
+                "required": [
+                  "runtimeUser"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/components": {
+      "get": {
+        "tags": [
+          "Components"
+        ],
+        "summary": "查询组件安装态、运行态和监控态",
+        "parameters": [
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "description": "逗号分隔的节点 ID，缺省表示全部节点",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/components/detect": {
+      "post": {
+        "tags": [
+          "Components"
+        ],
+        "summary": "检测协议核心",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "检测目标节点上的协议核心",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nodeId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "nodeId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/components/{component}/{action}": {
+      "post": {
+        "tags": [
+          "Components"
+        ],
+        "summary": "启动、停止或重启组件",
+        "parameters": [
+          {
+            "name": "component",
+            "in": "path",
+            "required": true,
+            "description": "组件名：agent、mihomo、sing-box、xray 或 v2ray",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "description": "维护动作：start、stop 或 restart",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "对指定组件执行运行维护动作",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nodeId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "nodeId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/components/{component}/monitoring": {
+      "put": {
+        "tags": [
+          "Components"
+        ],
+        "summary": "事务更新 Agent 监控配置",
+        "parameters": [
+          {
+            "name": "component",
+            "in": "path",
+            "required": true,
+            "description": "组件名：agent、mihomo、sing-box、xray 或 v2ray",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "事务更新 Agent 监控范围与配置路径",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "kernels": {
+                    "type": "array",
+                    "description": "受监控的协议核心及其配置路径",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "sing-box",
+                            "xray",
+                            "v2ray"
+                          ]
+                        },
+                        "configPath": {
+                          "type": "string",
+                          "description": "绝对路径；缺省时使用检测到的默认路径"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "nodeId",
+                  "kernels"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/preflight": {
+      "post": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "执行部署预检",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "部署前的 SSH 与目标状态预检",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "component": {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "mihomo",
+                      "sing-box",
+                      "xray",
+                      "v2ray"
+                    ]
+                  },
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "install",
+                      "reinstall",
+                      "upgrade",
+                      "repair",
+                      "uninstall"
+                    ]
+                  }
+                },
+                "required": [
+                  "nodeId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments": {
+      "post": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "创建单节点组件部署任务",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "幂等键；重放同一个键只会返回原任务",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "创建单节点单组件部署任务",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "component": {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "mihomo",
+                      "sing-box",
+                      "xray",
+                      "v2ray"
+                    ]
+                  },
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "install",
+                      "reinstall",
+                      "upgrade",
+                      "repair",
+                      "uninstall"
+                    ]
+                  },
+                  "options": {
+                    "type": "object",
+                    "properties": {
+                      "preserveConfig": {
+                        "type": "boolean",
+                        "description": "卸载时保留配置，默认 true"
+                      },
+                      "preserveData": {
+                        "type": "boolean",
+                        "description": "卸载时保留数据与日志，默认 true"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "nodeId",
+                  "component",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已接受并进入队列"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "查询部署任务",
+        "parameters": [
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "description": "逗号分隔的节点 ID 过滤",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/{id}": {
+      "get": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "查询一个部署任务",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "取消尚未写入的任务",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/{id}/retry": {
+      "post": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "按原输入重试任务",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/{id}/events": {
+      "get": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "订阅部署 SSE 事件",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "只返回该 eventId 之后的事件",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "SSE 续传位点，等价于 after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/{id}/logs": {
+      "get": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "读取部署任务日志",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/deployments/agent/manual-config": {
+      "get": {
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "下载手动安装 Agent 配置",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "description": "目标节点 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/subscription-sources": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "列出外部订阅来源及当前目录刷新进度",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Source"
+                          }
+                        }
+                      },
+                      "required": [
+                        "sources"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "admin"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp",
+                    "requestId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要管理员登录"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "创建外部订阅来源",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "创建来源，下次生成时采集",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "url",
+                      "paste"
+                    ]
+                  },
+                  "content": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "每行一个节点链接"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "writeOnly": true
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "url"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "url"
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "kind",
+                      "content"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "paste"
+                      }
+                    }
+                  }
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "$ref": "#/components/schemas/Source"
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "admin"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp",
+                    "requestId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "401": {
+            "description": "需要管理员登录"
+          },
+          "403": {
+            "description": "跨站请求被拒绝"
+          }
+        }
+      }
+    },
+    "/api/subscription-sources/{id}/lines": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "查看来源上次刷新的线路目录",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "sourceId": {
+                                "type": "string"
+                              },
+                              "sourceName": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "protocol": {
+                                "type": "string"
+                              },
+                              "health": {
+                                "enum": [
+                                  "reachable",
+                                  "unreachable",
+                                  "untested"
+                                ]
+                              },
+                              "untestedReason": {
+                                "enum": [
+                                  "not-run",
+                                  "missing-kernel",
+                                  "unsupported-config",
+                                  "restricted-address",
+                                  "dns-timeout",
+                                  "probe-unavailable"
+                                ]
+                              },
+                              "checkedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "sourceId",
+                              "sourceName",
+                              "name",
+                              "protocol",
+                              "health",
+                              "checkedAt"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "lines"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "admin"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp",
+                    "requestId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要管理员登录"
+          },
+          "404": {
+            "description": "订阅来源不存在"
+          }
+        }
+      }
+    },
+    "/api/subscription-sources/{id}/refresh": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "刷新来源目录并检测线路连通性",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "$ref": "#/components/schemas/Source"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "sourceId": {
+                                "type": "string"
+                              },
+                              "sourceName": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "protocol": {
+                                "type": "string"
+                              },
+                              "health": {
+                                "enum": [
+                                  "reachable",
+                                  "unreachable",
+                                  "untested"
+                                ]
+                              },
+                              "untestedReason": {
+                                "enum": [
+                                  "not-run",
+                                  "missing-kernel",
+                                  "unsupported-config",
+                                  "restricted-address",
+                                  "dns-timeout",
+                                  "probe-unavailable"
+                                ]
+                              },
+                              "checkedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "sourceId",
+                              "sourceName",
+                              "name",
+                              "protocol",
+                              "health",
+                              "checkedAt"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "lines"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "admin"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp",
+                    "requestId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "401": {
+            "description": "需要管理员登录"
+          },
+          "403": {
+            "description": "跨站请求被拒绝"
+          },
+          "404": {
+            "description": "订阅来源不存在"
+          }
+        }
+      }
+    },
+    "/api/subscription-sources/{id}": {
+      "patch": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "更新外部订阅来源",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "只提交需要更改的字段，保留原地址时省略 url",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "url",
+                      "paste"
+                    ]
+                  },
+                  "content": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "每行一个节点链接"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "writeOnly": true
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "$ref": "#/components/schemas/Source"
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "admin"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp",
+                    "requestId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "401": {
+            "description": "需要管理员登录"
+          },
+          "403": {
+            "description": "跨站请求被拒绝"
+          },
+          "404": {
+            "description": "订阅来源不存在"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "删除外部订阅来源",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "admin"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp",
+                    "requestId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要管理员登录"
+          },
+          "403": {
+            "description": "跨站请求被拒绝"
+          },
+          "404": {
+            "description": "订阅来源不存在"
+          }
+        }
+      }
+    },
+    "/api/subscription-jobs/preflight": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "预检订阅来源",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/subscription-jobs": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "创建正式订阅任务",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "幂等键；重放同一个键只会返回原任务",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "任务已接受并进入队列"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "查询订阅任务历史",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/subscription-jobs/{id}": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "查询一个订阅任务",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/subscription-jobs/{id}/retry": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "重试订阅任务",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/subscription-jobs/{id}/events": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "订阅生成 SSE 事件",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "只返回该 eventId 之后的事件",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "SSE 续传位点，等价于 after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/artifacts": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "查询正式产物状态",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/artifacts/{name}/preview": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "预览正式产物",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Clash 产物文件名（clash.yaml）",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/artifacts/validate": {
+      "post": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "验证正式产物",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "验证正式产物",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "enum": [
+                      "clash.yaml"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/subscription-policy": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "读取订阅策略",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "保存订阅策略",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "保存定时生成与状态阈值策略",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "cron": {
+                    "type": "string",
+                    "description": "五段式 cron 表达式"
+                  },
+                  "freshnessHours": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "nodeDropPercent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "retryDelaysMinutes": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "backupRetention": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "cron",
+                  "freshnessHours",
+                  "nodeDropPercent",
+                  "retryDelaysMinutes",
+                  "backupRetention"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/template": {
+      "get": {
+        "tags": [
+          "Templates"
+        ],
+        "summary": "读取当前生效的模板及已有线路",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Templates"
+        ],
+        "summary": "原子保存用户模板",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "选择线路、策略组、规则包、单条例外与兜底目标",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resetGroups": {
+                    "type": "boolean"
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type",
+                        "enabled",
+                        "members"
+                      ]
+                    }
+                  },
+                  "rules": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "packs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "target": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "target"
+                      ]
+                    }
+                  },
+                  "fallback": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "overrides",
+                  "groups",
+                  "rules",
+                  "packs",
+                  "fallback"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/template/preview": {
+      "post": {
+        "tags": [
+          "Templates"
+        ],
+        "summary": "校验表单并预览脱敏线路、策略组与规则",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "选择线路、策略组、规则包、单条例外与兜底目标",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resetGroups": {
+                    "type": "boolean"
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type",
+                        "enabled",
+                        "members"
+                      ]
+                    }
+                  },
+                  "rules": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "packs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "target": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "target"
+                      ]
+                    }
+                  },
+                  "fallback": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "overrides",
+                  "groups",
+                  "rules",
+                  "packs",
+                  "fallback"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config/schema": {
+      "get": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "查询配置字段定义",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config/effective": {
+      "get": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "查询当前生效配置",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config/validate": {
+      "post": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "验证配置草稿",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "校验配置草稿",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "changes": {
+                    "type": "array",
+                    "description": "一次原子提交的字段变更集合",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "path",
+                        "value"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "changes"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config": {
+      "patch": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "原子更新一个或多个配置字段",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "原子提交配置变更",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "changes": {
+                    "type": "array",
+                    "description": "一次原子提交的字段变更集合",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "path",
+                        "value"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "changes"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config/restore": {
+      "post": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "恢复 last-good 配置",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config/export": {
+      "get": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "导出脱敏配置",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/config/import/preview": {
+      "post": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "预览配置导入差异",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "预览导入内容与当前生效值的差异",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "string",
+                    "description": "导入的 YAML 或 JSON 文本"
+                  }
+                },
+                "required": [
+                  "content"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/logs": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "聚合查询控制面、Agent 与任务日志",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "description": "日志来源",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "control",
+                "agent",
+                "deployment",
+                "subscription"
+              ]
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": false,
+            "description": "Agent 日志的目标节点 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "description": "部署或订阅任务 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "component",
+            "in": "query",
+            "required": false,
+            "description": "按组件过滤",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": false,
+            "description": "按日志文件过滤",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "description": "按级别过滤",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "起始时间（ISO 8601）",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "结束时间（ISO 8601）",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "全文关键字",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/diagnostics": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "查询配置、组件、来源与产物诊断快照",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/metrics": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "查询指标快照与趋势",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/notifications/test": {
+      "post": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "发送 Webhook 测试通知",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/notifications/history": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "查询通知投递历史",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "summary": "公共健康检查",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/clash.yaml": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "summary": "Clash YAML 产物",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "description": "启用订阅鉴权时需要订阅令牌",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "description": "为真时以附件下载",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/file/clash": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "下载 Clash YAML 产物",
+        "parameters": [
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "description": "为真时以附件下载",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/update": {
+      "post": {
+        "tags": [
+          "Compatibility"
+        ],
+        "summary": "兼容订阅生成端点",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "summary": "返回 405；请使用 POST",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/main-upgrade": {
+      "get": {
+        "tags": [
+          "Maintenance"
+        ],
+        "summary": "查询主控运行版本和最近升级任务",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Maintenance"
+        ],
+        "summary": "升级主控到已确认版本",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "管理员已确认的目标版本",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetVersion": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "targetVersion"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "任务已接受并进入队列"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/main-upgrade/check": {
+      "get": {
+        "tags": [
+          "Maintenance"
+        ],
+        "summary": "检查主控目标版本",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/onboarding/local": {
+      "post": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "准备本机服务器档案",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/yaml/config": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/yaml/frontend": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/yaml/validate": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/yaml/generate": {
+      "post": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/configs": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/deploy/progress": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/deploy/status": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/deployments": {
+      "get": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    },
+    "/api/cluster/deploy": {
+      "post": {
+        "tags": [
+          "Deprecated"
+        ],
+        "summary": "兼容旧客户端；请迁移到新配置或部署接口",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "description": "调用方提供的请求关联 ID，会原样回传",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求字段无效"
+          },
+          "500": {
+            "description": "服务端处理失败"
+          }
+        }
+      }
+    }
+  }
+}
