@@ -4,16 +4,18 @@ Keep this file small. It is loaded often.
 
 ## Project
 
-MioBridge is a TypeScript subscription converter. The primary self-hosted runtime
-is the compiled Linux CLI under `packages/cli/`; `packages/frontend/` is the Vite
-dashboard, and `packages/core/` owns framework-independent behavior.
+MioBridge is a Rust subscription converter with a TypeScript Vite dashboard in
+`packages/frontend/`. The self-hosted runtime is the Linux CLI in `packages/cli/`.
+`packages/core/` owns framework-independent behavior.
 
 Follow the [Matt workflow](CLAUDE.md#agent-skills) for terminology, ADRs, specs, and issue triage. Operators use the [project manual](README.md).
 
 ## Architecture Rules
 
 - Framework-independent backend logic lives in `packages/core`; expose it through
-  explicit `@miobridge/core` exports and the `MioBridgeCore` facade.
+  explicit `miobridge_core` exports and the `MioBridgeCore` facade. Keep the
+  `@miobridge/core` package type-only for the dashboard. `packages/protocol`
+  owns wire types and request signing shared with the standalone Agent.
 - `packages/cli` is the Linux composition root and owns setup, subscription,
   status, dashboard lifecycle, upgrade, and uninstall commands.
 - `agent` is distributed as checksum-covered Linux x64/arm64 release binaries;
@@ -40,16 +42,15 @@ bun run dev                 # packages/frontend Vite dev server
 bun run build               # Vite dashboard build
 bun run lint                # oxlint packages/frontend/src
 bun run typecheck           # frontend TypeScript check
-bun run core:typecheck      # core package TypeScript check
-bun run core:test           # compiled Bun/Node headless and unit tests
-bun run cli:typecheck
-bun run cli:test
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo check --locked --workspace --all-targets
+cargo test --locked --workspace
+cargo build --release --locked -p miobridge -p miobridge-agent
 bun run e2e:typecheck
 bun run e2e                # isolated Playwright Dashboard suite
 bun run --cwd packages/frontend test
-bun run --cwd agent typecheck
-bun run --cwd agent test
-bun build agent/src/server.ts --compile --target=bun-linux-x64 --outfile agent/miobridge-agent
+bun run cli:release         # Linux musl targets and frontend build
 ```
 
 Do not run root `npx tsc --noEmit`; use the frontend, CLI, and core workspace commands.
@@ -77,4 +78,4 @@ palette classes in components; prefer CSS variables and existing UI patterns.
 - Keep deployment jobs scoped to the node, component and deployment ID. A retried job reuses the node record. Treat service receipts as the authority for repair or migration, and retain the SSH credential reference separately from the node profile.
 - Keep cluster management writes with their owning workflow. Restore task progress after refresh and expose failures through the task log. Route frontend requests through the shared API client.
 - Run browser tests on loopback with isolated state and reports. Exercise real CLI HTTP routes with deterministic substitutes for remote operations. Run Dashboard E2E when explicitly requested.
-- When hand-compiling the Linux CLI, preserve the packaging script's `--external cpu-features` flag. It lets SSH use its built-in fallback on hosts without the optional native addon.
+- Use Cargo's locked Linux musl targets for release binaries. Only legacy Bun baselines need `--external cpu-features` when hand-compiling the CLI.

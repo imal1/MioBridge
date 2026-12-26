@@ -174,10 +174,10 @@ test.describe('E10 · 订阅预检与正式生成', () => {
     expect(events.map(event => event.eventId))
       .toEqual(events.map((_, index) => String(index + 1).padStart(8, '0')));
     expect(events.map(event => event.data.step)).toEqual([
-      'collect', 'collect', 'convert', 'validate', 'publish', 'backup', 'done',
+      'collect', 'collect', 'convert', 'validate', 'publish', 'backup', 'backup', 'done',
     ]);
     expect(events.map(event => event.data.status)).toEqual([
-      'queued', ...Array<string>(5).fill('running'), 'succeeded',
+      'queued', ...Array<string>(6).fill('running'), 'succeeded',
     ]);
     for (const event of events) {
       expect(event.data).toMatchObject({
@@ -189,7 +189,7 @@ test.describe('E10 · 订阅预检与正式生成', () => {
       });
     }
     const row = jobRow(page, '4 个节点');
-    await expect(row).toContainText('来源 3/3');
+    await expect(row).toContainText('来源 4/4');
     await expect(row).toContainText('完成 · 订阅生成完成');
   });
 
@@ -836,7 +836,8 @@ test.describe('E17 · 配置导入、导出与恢复', () => {
     expect(after.data.config).toEqual(before.data.config);
   });
 
-  test('导出脱敏的 YAML 附件', async ({ request }) => {
+  test('导出脱敏的 YAML 附件', async ({ request, control }) => {
+    await control({ legacySecrets: true });
     const response = await request.get('/api/config/export');
     expect(response.ok()).toBeTruthy();
     expect(response.headers()['content-disposition']).toContain('filename="miobridge-config.yaml"');

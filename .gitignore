@@ -83,3 +83,6 @@ agent/miobridge-agent
 .code-review-graph/
 graphify-out/
 .env*
+
+# Rust workspace
+/target/

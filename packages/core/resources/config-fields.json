@@ -1,0 +1,174 @@
+[
+  {
+    "path": "app.port",
+    "type": "number",
+    "minimum": 1,
+    "maximum": 65535,
+    "restartRequired": true
+  },
+  {
+    "path": "app.public_base_url",
+    "type": "string",
+    "restartRequired": false
+  },
+  {
+    "path": "app.timezone",
+    "type": "string",
+    "restartRequired": false
+  },
+  {
+    "path": "network.request_timeout",
+    "type": "number",
+    "minimum": 1000,
+    "maximum": 300000,
+    "restartRequired": true
+  },
+  {
+    "path": "protocols.sing_box_configs",
+    "type": "string[]",
+    "restartRequired": true
+  },
+  {
+    "path": "binaries.mihomo_path",
+    "type": "string",
+    "restartRequired": true
+  },
+  {
+    "path": "binaries.sing_box_path",
+    "type": "string",
+    "restartRequired": true
+  },
+  {
+    "path": "directories.data_dir",
+    "type": "string",
+    "restartRequired": true
+  },
+  {
+    "path": "directories.log_dir",
+    "type": "string",
+    "restartRequired": true
+  },
+  {
+    "path": "directories.backup_dir",
+    "type": "string",
+    "restartRequired": true
+  },
+  {
+    "path": "subscription.auto_regenerate",
+    "type": "boolean",
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.stale_source_max_hours",
+    "type": "number",
+    "minimum": 0,
+    "maximum": 8760,
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.enabled",
+    "type": "boolean",
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.cron",
+    "type": "string",
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.freshness_hours",
+    "type": "number",
+    "minimum": 1,
+    "maximum": 8760,
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.node_drop_percent",
+    "type": "number",
+    "minimum": 0,
+    "maximum": 100,
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.retry_delays_minutes",
+    "type": "number[]",
+    "restartRequired": false
+  },
+  {
+    "path": "subscription.backup_retention",
+    "type": "number",
+    "minimum": 1,
+    "maximum": 1000,
+    "restartRequired": false
+  },
+  {
+    "path": "deployment.ssh_timeout_ms",
+    "type": "number",
+    "minimum": 1000,
+    "maximum": 300000,
+    "restartRequired": false
+  },
+  {
+    "path": "deployment.task_timeout_ms",
+    "type": "number",
+    "minimum": 10000,
+    "maximum": 86400000,
+    "restartRequired": false
+  },
+  {
+    "path": "deployment.task_retention_days",
+    "type": "number",
+    "minimum": 1,
+    "maximum": 3650,
+    "restartRequired": false
+  },
+  {
+    "path": "notifications.webhook.enabled",
+    "type": "boolean",
+    "restartRequired": false
+  },
+  {
+    "path": "notifications.webhook.url",
+    "type": "string",
+    "restartRequired": false
+  },
+  {
+    "path": "notifications.webhook.template",
+    "type": "string",
+    "allowed": [
+      "generic",
+      "telegram",
+      "bark",
+      "wechat"
+    ],
+    "restartRequired": false
+  },
+  {
+    "path": "notifications.webhook.target",
+    "type": "string",
+    "restartRequired": false
+  },
+  {
+    "path": "notifications.webhook.events",
+    "type": "string[]",
+    "restartRequired": false
+  },
+  {
+    "path": "logs.level",
+    "type": "string",
+    "allowed": [
+      "debug",
+      "info",
+      "warn",
+      "error"
+    ],
+    "restartRequired": false
+  },
+  {
+    "path": "logs.task_retention_days",
+    "type": "number",
+    "minimum": 1,
+    "maximum": 3650,
+    "restartRequired": false
+  }
+]

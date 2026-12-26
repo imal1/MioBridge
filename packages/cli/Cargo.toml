@@ -1,0 +1,43 @@
+[package]
+name = "miobridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+miobridge-protocol.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+libc.workspace = true
+miobridge-core.workspace = true
+percent-encoding.workspace = true
+qrcode.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rpassword.workspace = true
+russh.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+iana-time-zone = "0.1"
+tokio-util = { version = "0.7", features = ["io"] }
+rand = "0.10"

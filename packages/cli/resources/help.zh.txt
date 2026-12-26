@@ -1,0 +1,36 @@
+MioBridge @VERSION@
+用法：miobridge <命令> [选项]
+
+  setup [--yes] [--local-node|--no-local-node] 安装依赖并配置本机
+  nodes configure [--local-node|--no-local-node] 配置本机角色
+  nodes list [--json]                        列出服务器 ID、名称、地址和版本
+  nodes diagnose <ID|名称|前缀> [--json]      检查 Agent、权限、端口和连接
+  nodes repair <ID|名称|前缀> [--json]        修复 Agent 并验收
+  nodes migrate-service <id> --user <用户>   迁移系统服务（失败回滚）
+  nodes agent-config --output <agent.yaml>   导出本机 Agent 配置（0600）
+  nodes proxy <ID|名称|前缀> [--server <域名>] [--sni <域名>]
+              [--cert-verify strict|insecure|inherit] [--protocols <列表>|all]
+              [--name <显示名称>] [--clear] [--json]
+                                             查看或设置订阅出口（域名、SNI、证书校验、
+                                             显示名称）；空值清除单个字段，不改 Agent 地址
+  dashboard foreground|start|stop|restart    前台运行或管理控制台服务
+  dashboard status [--json]                  查看服务状态和地址
+  dashboard url                             显示控制台地址
+  auth init                                 初始化控制台管理员账号和密码
+  auth reset-password                       重置管理员凭据并使已有浏览器会话失效
+  auth show                                 显示管理员令牌和订阅地址
+  auth rotate [--subscription]               轮换管理员或订阅令牌
+  subscription url [--qr]                    显示订阅地址或终端二维码
+  doctor                                    诊断服务、端口、依赖和网络
+  update [--json]                            生成 clash.yaml，输出警告
+  status [--json]                            查看服务器、控制台和订阅状态
+  config path|show|get <字段>|set <字段> <值> 查看或修改配置
+  config validate [--file <文件>] [--json]    验证配置
+  logs [--lines N] [--level LEVEL] [--follow] 查看控制台日志
+  metrics [--json]                           查看指标
+  upgrade                                   升级主控及本机 Agent
+  uninstall [--purge]                        卸载；--purge 同时清除配置和数据
+  -h, --help                                帮助
+  -v, --version                             版本
+
+退出码：0 成功；1 操作失败；2 参数错误。

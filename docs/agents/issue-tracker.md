@@ -38,9 +38,9 @@ PRs as a request surface: no.
 | v1.3 来源管理 | 已有受管内核、外部 URL、来源状态、去重与节点改名。粘贴的链接可保存为具名来源，可编辑、停用或删除，参与后续更新。文件上传暂缓。保存前逐源测试、延迟与失败原因、通用筛选仍是原规划候选。[外部源验收](../../packages/e2e/tests/dashboard/external-sources.spec.ts) |
 | v1.4 输出定制 | 现有自定义模板、mihomo 校验、Clash 下载、订阅 URL 和二维码。Dashboard 的三维勾选、预览和保存行为见上方验收目标。多个内置模板仍是原规划候选。[发布与模板](../../README.md#来源模板与发布) |
 | v1.5 可观测性 | 已有日志筛选、任务历史、24h／7d／30d 指标和 Webhook 投递记录。原规划中的可配置告警规则应单独验收。[控制台验收](../../packages/e2e/tests/dashboard/subscription-config-observability.spec.ts) |
-| v1.6 API 一致性 | 动态 OpenAPI 3.1、请求校验、统一响应、请求 ID 和写操作幂等键已有实现。[路由契约](../../packages/cli/src/dashboard/server/applicationRoutes.ts) · [集成测试](../../packages/integration/) |
-| v1.7 性能与缓存 | 已有来源缓存、发布锁和任务历史清理；原规划还提出产物缓存，须与来源缓存分别验收。[发布逻辑](../../packages/core/src/artifacts/artifactService.ts) · [任务生命周期](../../packages/cli/src/operations/subscriptionJobs.ts) |
-| v1.8 生产质量 | 单元、集成、浏览器端测和 Linux systemd 检查已进入 CI；覆盖率报告已上传，现行 V8 配置未设最低阈值。[CI](../../.github/workflows/ci.yml) · [覆盖率配置](../../vitest.coverage.config.ts) |
+| v1.6 API 一致性 | 动态 OpenAPI 3.1、请求校验、统一响应、请求 ID 和写操作幂等键已有实现。[路由契约](../../packages/cli/src/dashboard/routes.rs) · [集成测试](../../packages/integration/) |
+| v1.7 性能与缓存 | 已有来源缓存、发布锁和任务历史清理；原规划还提出产物缓存，须与来源缓存分别验收。[发布逻辑](../../packages/core/src/artifacts.rs) · [任务生命周期](../../packages/cli/src/subscriptions.rs) |
+| v1.8 生产质量 | 单元、集成、浏览器端测和 Linux systemd 检查已进入 CI；Rust 使用 cargo-llvm-cov 输出 LCOV 覆盖率报告，未设最低阈值。[CI 与覆盖率配置](../../.github/workflows/ci.yml) |
 
 **Agent 身份与权限分离**是原路线图中独立于版本表的计划。已有服务回执、显式迁移及失败回滚。后续规格需分别核对 SSH 登录用户、Agent 运行用户和内核操作权限；验证更换 SSH 凭据时安装归属稳定，安装回执可定位用户、绝对路径和服务单元。原验收条件还包括通过 HMAC 接口原子更新配置、明确免特权／委派 sudo／受限本地助手／外部托管模式，以及用节点、安装和运行身份、版本及单次部署标识验收。
 

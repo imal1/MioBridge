@@ -1,52 +1,36 @@
 import { expect, test } from '@playwright/test';
-import { createDashboardApp, createNodeCore } from '@miobridge/cli';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
-import { createNodeDashboardDependencies } from '../../../cli/dist/dashboard/server/nodeDependencies.js';
 
-const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-
-test('从管理页勾选线路、查看规则、保存模板，再发布同一份 Clash 订阅', async ({ page, playwright }) => {
+test('从管理页勾选线路、查看规则、保存模板，再发布同一份 Clash 订阅', async ({ page, playwright, baseURL }) => {
   test.setTimeout(60_000);
-  const dir = await mkdtemp(join(tmpdir(), 'mio-template-e2e-'));
+  const origin = new URL(baseURL!).origin;
+  const reset = await page.request.post(origin + '/__e2e__/reset', { data: { scenario: 'template' } });
+  expect(reset.ok()).toBe(true);
+  const control = async (data: Record<string, unknown>) => {
+    const response = await page.request.post(origin + '/__e2e__/control', { data });
+    expect(response.ok()).toBe(true);
+  };
+  const { dir } = await reset.json() as { dir: string };
   const user = join(dir, 'template.user.yaml');
-  let refreshes = 0;
-  let hosts = ['one', 'two'];
+  const template = join(dir, 'template.yaml');
+  const refreshes = async () => (await (await page.request.get(origin + '/__e2e__/state')).json()).refreshes;
   let password = 'first-test-password';
-  const composition = createNodeCore({
-    env: { MIOBRIDGE_CONFIG_DIR: dir },
-    local: { isAvailable: async () => false, extractNodeUrls: async () => [] },
-    remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
-    fetchExternalSubscription: async () => {
-      refreshes++;
-      return hosts.map(host => `trojan://${password}@${host}.example.test:443#same`).join('\n');
-    },
-    probeExternalLines: async entries => new Map(entries.map(({ id, proxy }) => [id,
-      proxy.server === 'one.example.test' ? 'reachable' : 'unreachable'])),
-  });
-  const app = createDashboardApp({ auth: composition.core.auth, root: file('../../../frontend/dist/'),
-    fallbackToIndex: true, reservedPaths: ['/api', '/health', '/clash.yaml', '/raw.txt', '/subscription.txt'],
-    dependencies: createNodeDashboardDependencies(composition) });
   const anonymous = await playwright.request.newContext();
   try {
-    await copyFile(file('../../../core/resources/template.yaml'), composition.paths.templateFile);
-    const system = await readFile(composition.paths.templateFile, 'utf8');
-    const auth = await composition.core.auth.ensure(false);
-    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    const system = await readFile(template, 'utf8');
     const api = origin + '/api';
     expect((await anonymous.get(api + '/template')).status()).toBe(401);
     expect((await anonymous.post(api + '/template/preview', { data: {} })).status()).toBe(401);
     expect((await anonymous.put(api + '/template', { data: {} })).status()).toBe(401);
-    expect((await page.request.post(api + '/auth/login', { data: { token: auth.admin_token } })).ok()).toBe(true);
+    expect((await page.request.post(api + '/auth/login', { data: { token: 'e'.repeat(64) } })).ok()).toBe(true);
     expect((await page.request.put(api + '/template', { data: {} })).status()).toBe(400);
     const source = await page.request.post(api + '/subscription-sources', { data: { name: '远端测试源', url: 'https://source.example.test/catalog' } });
     const sourceId = (await source.json()).data.source.id;
     const refresh = () => page.request.post(api + '/subscription-sources/' + sourceId + '/refresh');
     expect((await refresh()).ok()).toBe(true);
-    const before = refreshes;
+    const before = await refreshes();
     await page.goto(origin + '/manage');
     await page.getByRole('link', { name: /订阅模板/ }).click();
     await expect(page.getByText('已选 1 / 2 条线路')).toBeVisible();
@@ -80,9 +64,10 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
     expect(saved['mixed-port']).toBe(9876);
     expect(saved.rules[0]).toBe('DOMAIN,priority.example.test,DIRECT');
     expect(saved.rules.at(-1)).toMatch(/^MATCH,/);
-    expect(refreshes).toBe(before);
+    expect(await refreshes()).toBe(before);
     expect((await page.request.get(origin + '/clash.yaml')).status()).toBe(404);
     password = 'rotated-test-password';
+    await control({ password });
     await page.reload();
     await expect(page.getByText('已选 2 / 2 条线路')).toBeVisible();
     await page.getByRole('tab', { name: '规则', exact: true }).click();
@@ -92,7 +77,7 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
     await expect(page.getByText('有未保存的修改')).toBeVisible();
     await expect(page.getByRole('button', { name: '保存并更新订阅' })).toHaveCount(0);
     await page.getByRole('navigation', { name: '一级导航' }).getByRole('link', { name: '订阅', exact: true }).click();
-    hosts = ['one'];
+    await control({ hosts: ['one'] });
     const writes: string[] = [];
     page.on('request', request => {
       const path = new URL(request.url()).pathname;
@@ -116,10 +101,9 @@ test('从管理页勾选线路、查看规则、保存模板，再发布同一�
     const record = page.getByRole('row').filter({ has: page.getByRole('link', { name: '日志', exact: true }) });
     await record.getByText(/^任务提示/).click();
     await expect(record.getByText(warning)).toBeVisible();
-    expect(await readFile(composition.paths.templateFile, 'utf8')).toBe(system);
+    expect(await readFile(template, 'utf8')).toBe(system);
   } finally {
     await anonymous.dispose();
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await page.request.post(origin + '/__e2e__/reset', { data: { scenario: 'baseline' } });
   }
 });

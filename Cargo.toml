@@ -1,0 +1,56 @@
+[workspace]
+members = ["packages/protocol", "packages/core", "packages/cli", "agent", "packages/integration", "packages/e2e"]
+resolver = "3"
+
+[workspace.package]
+version = "2.1.6"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/imal1/MioBridge"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+chrono-tz = "0.10"
+croner = "3"
+crc32fast = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+futures-util = "0.3"
+getrandom = { version = "0.3", features = ["std"] }
+hex = "0.4"
+hmac = "0.12"
+libc = "0.2"
+miobridge-protocol = { path = "packages/protocol" }
+miobridge-core = { path = "packages/core" }
+percent-encoding = "2"
+qrcode = { version = "0.14", default-features = false }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "brotli", "deflate"] }
+rpassword = "7"
+russh = { version = "0.67.1", default-features = false, features = ["ring", "key-rsa", "key-ecdsa", "key-encryption", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-dh", "kex-mlkem"] }
+scrypt = { version = "0.11", default-features = false }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+subtle = "2"
+tar = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3

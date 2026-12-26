@@ -1,0 +1,62 @@
+MioBridge @VERSION@
+
+Usage: miobridge <command> [options]
+
+Commands:
+  setup [--yes] [--local-node|--no-local-node]
+                  Install dependencies and configure this server's node role
+  nodes configure [--local-node|--no-local-node]
+                  Enable or remove the persisted local-node profile
+  nodes agent-config --output <agent.yaml>
+                  Write the local Agent bootstrap configuration with mode 0600
+  nodes diagnose <id> [--json]
+                  Inspect Agent service, permissions, ports and connectivity
+  nodes repair <id> [--json]
+                  Repair supported Agent service issues and verify recovery
+  nodes migrate-service <id> --user <nonroot> [--json]
+                  Migrate an Agent to a system service with rollback on failure
+  nodes proxy <id|name|prefix> [--server <domain>] [--sni <domain>]
+                   [--cert-verify strict|insecure|inherit]
+                   [--protocols <list>|all] [--name <display-name>]
+                   [--clear] [--json]
+                  Show or set how a node is exported in subscriptions; an empty
+                  value clears one field, the Agent address is never changed
+  upgrade         Upgrade this CLI to the latest verified release
+  uninstall [--purge]
+                  Remove this CLI; --purge also removes configuration and data
+  update [--json] Generate clash.yaml
+  nodes list [--json] List server IDs, names, addresses and Agent versions
+  dashboard restart Restart the dashboard service
+  dashboard url    Print the dashboard address
+  auth init        Set the dashboard administrator username and password
+  auth reset-password  Reset the administrator credentials and invalidate browser sessions
+  auth show        Print the administrator token and subscription address
+  auth rotate [--subscription] Rotate administrator or subscription token
+  subscription url [--qr] Print subscription address and optional terminal QR
+  doctor           Diagnose installation, services, ports and connectivity
+  status [--json] Show runtime and dashboard status
+  config path     Show the local runtime configuration path
+  config show [--json]
+                  Show the effective local configuration
+  config get <field-path> [--json]
+                  Read one configuration field
+  config set <field-path> <value>
+                  Set one configuration field using a YAML value
+  config validate [--file <config.yaml>] [--json]
+                  Validate the active or selected configuration
+  logs [--lines N] [--level LEVEL] [--follow]
+                  Read local control-plane logs
+  metrics [--json]
+                  Show the current local metrics snapshot
+  dashboard foreground
+                  Run the installed dashboard in the foreground
+  dashboard start Start the persistent user dashboard service
+  dashboard stop  Stop the persistent user dashboard service
+  dashboard status [--json]
+                  Show the persistent user dashboard service status
+
+Options:
+  -h, --help      Show help
+  -v, --version   Show version
+
+Exit codes: 0 = success, 1 = operation failed, 2 = invalid arguments

@@ -15,8 +15,6 @@
     "playwright.config.ts",
     "reporters/**/*.ts",
     "fixtures/**/*.ts",
-    "harness/**/*.ts",
-    "scripts/**/*.ts",
     "tests/**/*.ts"
   ]
 }

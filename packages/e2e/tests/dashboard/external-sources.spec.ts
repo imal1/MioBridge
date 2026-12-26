@@ -1,13 +1,6 @@
 import { devices, expect, test, type Page } from '@playwright/test';
-import { createDashboardApp, createNodeCore } from '@miobridge/cli';
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { createNodeDashboardDependencies } from '../../../cli/dist/dashboard/server/nodeDependencies.js';
 
-const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const secret = 'fixture-token-57';
 const node = (name: string) => `trojan://fixture@${name}.example.test:443#${name}`;
 
@@ -20,31 +13,17 @@ async function addSource(page: Page, name: string, host: string) {
   await expect(form).toHaveCount(0);
 }
 
-test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停用和删除', async ({ page, browser }, info) => {
+test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停用和删除', async ({ page, browser, baseURL }, info) => {
   test.setTimeout(90_000);
-  const dir = await mkdtemp(join(tmpdir(), 'miobridge-external-e2e-'));
-  let primary: string | null = node('primary');
-  const composition = createNodeCore({
-    env: { MIOBRIDGE_CONFIG_DIR: dir },
-    local: { isAvailable: async () => true, extractNodeUrls: async () => [node('local')] },
-    remote: { collectRemoteNodeSources: async () => ({ sources: [], errors: [] }) },
-    probeExternalLines: async lines => new Map(lines.map(line => [line.id, 'reachable'])),
-    fetchExternalSubscription: async url => {
-      if (new URL(url).hostname === 'backup.example.test') return node('backup');
-      if (primary === null) throw new Error('模拟上游暂时不可用');
-      return primary;
-    },
-  });
-  const app = createDashboardApp({
-    auth: composition.core.auth, root: file('../../../frontend/dist/'), fallbackToIndex: true,
-    reservedPaths: ['/api', '/health', '/clash.yaml', '/subscription.txt', '/raw.txt'],
-    dependencies: createNodeDashboardDependencies(composition),
-  });
+  const origin = new URL(baseURL!).origin;
+  const reset = await page.request.post(origin + '/__e2e__/reset', { data: { scenario: 'external' } });
+  expect(reset.ok()).toBe(true);
+  const control = async (data: Record<string, unknown>) => {
+    const response = await page.request.post(origin + '/__e2e__/control', { data });
+    expect(response.ok()).toBe(true);
+  };
   try {
-    await copyFile(file('../../../core/resources/template.yaml'), composition.paths.templateFile);
-    const auth = await composition.core.auth.ensure(false);
-    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
-    const login = await page.request.post(`${origin}/api/auth/login`, { data: { token: auth.admin_token } });
+    const login = await page.request.post(`${origin}/api/auth/login`, { data: { token: 'e'.repeat(64) } });
     expect(login.ok()).toBe(true);
     await page.goto(`${origin}/manage`);
     await page.getByRole('link', { name: /外部订阅源/ }).click();
@@ -96,7 +75,7 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
 
     await generateAndRead(['local', 'primary', 'backup']);
     await expect(card).toContainText('刷新成功');
-    primary = null;
+    await control({ primary: null });
     await generateAndRead(['local', 'primary', 'backup']);
     await expect(card).toContainText('刷新失败，已使用缓存');
     await expect(card).toContainText('读取上游订阅失败');
@@ -112,7 +91,7 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
       await phone.screenshot({ path: info.outputPath('external-sources-mobile.png'), scale: 'css' });
     } finally { await mobile.close(); }
 
-    primary = node('recovered');
+    await control({ primary: node('recovered') });
     await card.getByRole('button', { name: '刷新线路', exact: true }).click();
     await expect(card.getByText('recovered', { exact: true })).toBeVisible();
     await generateAndRead(['local', 'recovered', 'backup']);
@@ -128,7 +107,6 @@ test('管理外部源后发布 Clash 订阅，支持缓存回退、恢复、停�
     await expect(card).toHaveCount(0);
     await generateAndRead(['local', 'backup']);
   } finally {
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await page.request.post(origin + '/__e2e__/reset', { data: { scenario: 'baseline' } });
   }
 });

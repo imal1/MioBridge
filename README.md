@@ -96,6 +96,8 @@ location /miobridge/ {
 
 手动与定时任务共用预检。纯托管来源按完整链接去重，混合外部源时按连接参数合并，重名按序号消歧。默认数量突降提示阈值为 30%；主动停用或删除服务器会从比较基线中排除。预检和转换失败可从任务详情查看脱敏错误。
 
+主控与 Agent 可以分批升级。新版之间会复用连接，在来源未变时用签名条件请求确认，旧版 Agent 仍可返回完整来源。主控校验订阅时默认只给临时运行的 `mihomo -t` 设置 `GOMEMLIMIT=64MiB`。这是软限制，加载规则库时实际内存可能更高。主控环境中已设置的 `GOMEMLIMIT` 优先。
+
 ## 子节点与 Agent
 
 Agent 监控已安装且配置可读的 sing-box、Xray、V2Ray。协议内核由部署中心单独安装或维护。节点详情分别显示内核检测、监控配置和采集健康状态。手动部署时，从部署中心下载该节点的 `agent.yaml` 并复制到子节点，再在子节点执行安装器。[Agent 配置示例](agent/agent.yaml.example)
@@ -145,7 +147,7 @@ Agent 心跳首次失败显示「波动」，连续 3 次和 5 次失败分别�
 
 后台服务由用户级 systemd 管理。如果登出 SSH 后服务停止，执行 `sudo loginctl enable-linger "$USER"` 并重启控制台。用 `journalctl --user -u miobridge-dashboard.service -f` 读服务日志。旧版 1.4.0 初始化的账号若始终报密码错误，先升级，再按上表重置密码。
 
-安装时可用 `--version`、`--base-url` 和 `--install-dir` 指定版本、镜像与目录，`--no-start` 跳过自动启动。校验失败时，从同一发行版取得归档和 `SHA256SUMS`。配置的二进制路径优先，其后依次查找运行目录的 `bin/`、仓库 `bin/` 和 PATH。隔离运行使用 `MIOBRIDGE_CONFIG_DIR`。[主控安装器](scripts/install.sh) · [运行依赖版本](packages/cli/src/setup/catalog.ts)
+安装时可用 `--version`、`--base-url` 和 `--install-dir` 指定版本、镜像与目录，`--no-start` 跳过自动启动。校验失败时，从同一发行版取得归档和 `SHA256SUMS`。配置的二进制路径优先，其后依次查找运行目录的 `bin/`、仓库 `bin/` 和 PATH。隔离运行使用 `MIOBRIDGE_CONFIG_DIR`。[主控安装器](scripts/install.sh) · [运行依赖版本](packages/cli/src/platform.rs)
 
 浏览器管理会话有效期为 24 小时。自动化调用管理 API 使用管理员 Bearer 令牌。查询接口契约可读取 `/api/openapi.json`；立即刷新使用 `POST /api/update`。运行 `miobridge config show` 查看配置；修改字段后按 `miobridge config set` 的提示重启控制台。Webhook 支持 generic、Telegram、Bark、企业微信，测试发送后的结果可在投递历史查看。
 
@@ -161,9 +163,31 @@ Agent 心跳首次失败显示「波动」，连续 3 次和 5 次失败分别�
 
 ## 开发与协作
 
-从仓库根目录执行 `bun install`。一个终端运行 `bun run dev` 启动 Vite，另一个运行 `bun run core:build` 和 `bun packages/cli/src/main.ts dashboard foreground` 启动 API。Linux 发行包由同一 CLI 托管控制台与 API，Vercel 仅用于静态预览。
+主控 CLI、Core、Agent 和 HTTP 测试服务使用 Rust 1.89 或更高版本。Vite 控制台和 Playwright 测试使用 TypeScript。Linux 发行包由同一 CLI 托管控制台和 API，主控和子节点均无需安装编译器或 JavaScript 运行时。Vercel 仅用于静态预览。见[后端技术选型](docs/adr/0005-rust-backend.md)。
 
-按改动范围运行工作区检查。浏览器端测使用隔离的 Playwright 环境，运行后在 `packages/e2e/.artifacts/summary.md` 查看摘要。[工作区命令](package.json) · [CI 和发布流程](.github/workflows/)
+从仓库根目录启动本地开发环境。先用项目指定的 Bun 版本构建控制台，再在独立临时目录初始化开发账号和 API。
+
+```sh
+bun install --frozen-lockfile
+bun run build
+export MIOBRIDGE_CONFIG_DIR="$(mktemp -d)"
+bash scripts/package-dashboard-provider.sh "$MIOBRIDGE_CONFIG_DIR/dist/dashboard"
+cp packages/core/resources/template.yaml "$MIOBRIDGE_CONFIG_DIR/template.yaml"
+cargo run --locked -p miobridge -- auth init
+MIOBRIDGE_DASHBOARD_HOST=127.0.0.1 cargo run --locked -p miobridge -- dashboard foreground
+```
+
+另开一个终端运行 `bun run dev`。Vite 的 5173 端口把 API 请求转发到本机 3000 端口。开发环境需要转换或测速时，在临时目录的 `bin/` 下提供对应的 mihomo 等内核。后台测试、发布构建与[双主机性能复测](docs/benchmark.md)相互独立。
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+bun run typecheck
+bun run --cwd packages/frontend test
+```
+
+按改动范围运行工作区检查。前端单元测试和浏览器测试使用 Node.js 22，与 CI 保持一致。浏览器端测使用隔离的 Playwright 环境，运行后在 `packages/e2e/.artifacts/summary.md` 查看摘要。[工作区命令](package.json) · [CI 和发布流程](.github/workflows/)
 
 工程工作从 [Matt 工作流入口](CLAUDE.md#agent-skills) 开始。查阅里程碑、后续候选和暂缓方向，见[路线图与工单](docs/agents/issue-tracker.md#路线图与工单)。需求、规格与实现工单进入 GitHub Issues，项目用语和架构决定按入口中的约定维护。发布前对齐工作区版本与 CLI、Agent 的内置版本，从通过 CI 的合并提交打标签。制品包括 Linux x64/arm64 的 CLI 与 Agent、独立 Agent 安装器和校验清单。[发布步骤](.claude/commands/miobridge-release.md)
 
@@ -174,10 +198,10 @@ Agent 心跳首次失败显示「波动」，连续 3 次和 5 次失败分别�
 | 变更触及 | 核对内容与依据 |
 | --- | --- |
 | 登录与导航 | 旧 Basic Auth 切换前后验证匿名 API、登录后返回原页面、回退后的认证挑战。[登录用例](packages/e2e/tests/dashboard/password-auth.spec.ts) · [桌面与手机改版对照](docs/images/issue-56/) |
-| 来源与发布 | 覆盖离线缓存、禁用与删除、已选线路缺失和数量突降时继续发布和失败后保留原文件。[Core 回归](packages/core/test/optimization.test.ts) · [外部源用户流程](packages/e2e/tests/dashboard/external-sources.spec.ts) |
+| 来源与发布 | 覆盖离线缓存、禁用与删除、已选线路缺失和数量突降时继续发布和失败后保留原文件。[Core 回归](packages/core/tests/publication.rs) · [外部源用户流程](packages/e2e/tests/dashboard/external-sources.spec.ts) |
 | 部署和业务闭环 | 用隔离服务串起添加服务器、部署、生成、导入和任务日志；SSH、Agent 和 systemd 由测试替身接管。[端到端主流程](packages/e2e/tests/dashboard/full-sop-journey.spec.ts) · [部署用例](packages/e2e/tests/dashboard/nodes-deploy.spec.ts) |
 | 控制台数据与交互 | 读写遵循共享查询规则。复验桌面日志、任务键盘操作和移动端导航，包括弹框关闭后的焦点恢复。[数据层决策](docs/adr/0003-share-dashboard-queries.md) · [组件验收截图](docs/images/issue-58/) |
-| 静态托管和发布 | 控制台与 API 同源，发布前检查无头 CLI、静态资源、安装回滚及用户级 systemd。[运行时决策](docs/adr/0002-serve-dashboard-from-cli.md) · [发行测试](packages/cli/test/release/release.test.ts) |
+| 静态托管和发布 | 控制台与 API 同源，发布前检查无头 CLI、静态资源、安装回滚及用户级 systemd。[运行时决策](docs/adr/0002-serve-dashboard-from-cli.md) · [发行测试](packages/cli/tests/release.rs) |
 
 `bun run e2e:smoke` 检查服务边界，`bun run e2e:sop` 验证串行业务流程，`bun run e2e` 运行全套。单独执行浏览器用例前先运行 `bun run e2e:prepare` 更新构建产物。排查失败时先看 JSON 报告，再查看对应 trace。[测试工作流](.agents/skills/miobridge-testing-workflow/SKILL.md)
 
